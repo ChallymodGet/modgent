@@ -6,6 +6,10 @@ Guidance for Claude Code (and similar assistants) working in **ModGent / AI Job 
 
 This is the user’s **personal** job tool. **Never implement auto-submit.** The automation fills, drafts, and pauses; the user clicks Submit and marks Applied. Do not add captcha-solving beyond `human_check.py` checkbox clicks.
 
+## Modes
+
+`APP_MODE=local` (default): single user, no sign-in, SQLite, Edge automation. `APP_MODE=hosted`: Clerk-signed users, Postgres, private Blob CVs, no automation routes (Playwright is never imported). Every owned row has a `user_id`; local rows use `LOCAL_USER = "local"`. Always scope queries by user (see `src/api/core.py`). Hosting steps: [docs/hosting.md](docs/hosting.md).
+
 ## Common commands
 
 ### Development
@@ -19,7 +23,7 @@ This is the user’s **personal** job tool. **Never implement auto-submit.** The
 - **Playwright browsers (once):**  
   `python -m playwright install msedge`
 - **Tests (backend):**  
-  `python -m pytest` — helpers (scoring, dedupe, form-field matching), API routes, and `tests/browser/` (headless Chromium filling local fixture pages; asserts Submit is never clicked; needs `python -m playwright install chromium`). No network needed; only the AI draft is stubbed. Lint: `python -m ruff check .`. Dev deps: `pip install -r requirements-dev.txt`.
+  `python -m pytest` — helpers (scoring, dedupe, form-field matching), API routes, and `tests/browser/` (headless Chromium filling local fixture pages; asserts Submit is never clicked; needs `python -m playwright install chromium`). No network needed; only the AI draft is stubbed. Lint: `python -m ruff check .`. Dev deps: `pip install -r requirements-dev.txt`. Requirements: `requirements.txt` = hosted API (no Playwright), `requirements-local.txt` adds Playwright, `requirements-dev.txt` adds test tools.
 - **Tests (frontend):**  
   `cd frontend && npm run typecheck && npm test` — Vitest + Testing Library, tests sit beside the code as `*.test.ts(x)`. On Windows, run from a shell whose path starts with `C:` (a lower-case `c:` makes Vitest load twice and every suite fails).
 - **CI:** `.github/workflows/ci.yml` runs both on every push to `main` and every pull request.
@@ -44,9 +48,13 @@ Restart uvicorn after Python file changes (project is often run without `--reloa
 
 ```
 src/api/
-  main.py       # FastAPI routes, background tasks
-  models.py     # SQLModel tables, migrations, save_job, profile helpers
-  config.py     # Paths, seeds, .env
+  main.py       # App assembly: core router always, automation router in local mode only
+  core.py       # Jobs, profile, CV, ledger, questions, learned answers (user-scoped)
+  automation.py # Discovery/apply/continue/answers + background tasks (local only)
+  auth.py       # current_user: "local", or a verified JWT's sub in hosted mode
+  storage.py    # CV storage: local folder or private Vercel Blob
+  models.py     # SQLModel tables (user_id on each), add-only migrate(), save_job
+  config.py     # Paths, seeds, mode, DB URL, auth settings, .env
 
 src/Agent/
   scraper.py              # Job board discovery

@@ -5,8 +5,8 @@ import pytest
 from fastapi import HTTPException
 
 from src.api.config import settings
-from src.api.main import list_tasks, update_job_status_api
-from src.api.models import Job, Task, mark_interrupted_tasks
+from src.api.core import list_tasks, update_job_status_api
+from src.api.models import LOCAL_USER, Job, Task, mark_interrupted_tasks
 
 
 def test_tests_use_a_throwaway_database():
@@ -25,7 +25,7 @@ def _job(session, status="Applied"):
 def test_user_can_set_post_application_statuses(session, status):
     _job(session)
 
-    job = asyncio.run(update_job_status_api("1", status, session))
+    job = asyncio.run(update_job_status_api("1", status, session, LOCAL_USER))
 
     assert job.status == status
 
@@ -34,7 +34,7 @@ def test_unknown_status_is_rejected(session):
     _job(session)
 
     with pytest.raises(HTTPException) as error:
-        asyncio.run(update_job_status_api("1", "Interviewed", session))
+        asyncio.run(update_job_status_api("1", "Interviewed", session, LOCAL_USER))
 
     assert error.value.status_code == 400
 
@@ -46,7 +46,7 @@ def test_list_tasks_returns_newest_first(session):
                          created_at=now + timedelta(minutes=i)))
     session.commit()
 
-    tasks = asyncio.run(list_tasks(limit=2, session=session))
+    tasks = asyncio.run(list_tasks(limit=2, session=session, user=LOCAL_USER))
 
     assert [task.task_id for task in tasks] == ["t2", "t1"]
 

@@ -23,13 +23,22 @@ export interface JobAction {
   variant: 'primary' | 'secondary';
 }
 
-/** The buttons a job row offers, most important first. */
-export function actionsForStatus(status: string): JobAction[] {
+const MARK_APPLIED: JobAction = { label: 'Mark applied', kind: 'status', status: 'Applied', variant: 'secondary' };
+
+/**
+ * The buttons a job row offers, most important first. Without automation
+ * (hosted mode) the user applies on the site themselves, so the only
+ * pre-application action is marking it applied.
+ */
+export function actionsForStatus(status: string, { automation = true } = {}): JobAction[] {
+  if (!automation && (WAITING_ON_YOU.has(status) || status === 'Not Reviewed')) {
+    return [{ ...MARK_APPLIED, variant: 'primary' }];
+  }
   if (WAITING_ON_YOU.has(status)) {
     return [
       { label: 'Continue', kind: 'continue', variant: 'primary' },
       { label: 'Apply', kind: 'apply', variant: 'secondary' },
-      { label: 'Mark applied', kind: 'status', status: 'Applied', variant: 'secondary' },
+      MARK_APPLIED,
     ];
   }
   const steps = NEXT_STEPS[status];

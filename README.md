@@ -31,7 +31,7 @@ I designed the product and the UI myself, then built it with AI coding tools (Cl
 Backend engine and UI are built. [One line on where wiring or API integration stands today.]
 
 ## Run it locally
-1. `pip install -r requirements-dev.txt` (runtime deps plus pytest and ruff; use `requirements.txt` for runtime only)
+1. `pip install -r requirements-dev.txt` (everything for running locally, plus pytest and ruff; `requirements-local.txt` without the test tools)
 2. backend: `python -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000`
 3. `cd frontend`, then `npm install`, then `npm run dev`, and open [http://localhost:5173](http://localhost:5173)
 

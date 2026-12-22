@@ -74,9 +74,17 @@ export interface ReviewItem {
   kind?: string;
 }
 
-/** What a job row can ask the page to do. */
+/** What a job row can ask the page to do. Apply and continue exist only where automation runs. */
 export interface JobActions {
-  apply: (jobId: string) => void;
-  continue: (jobId: string) => void;
+  apply?: (jobId: string) => void;
+  continue?: (jobId: string) => void;
   setStatus: (jobId: string, status: string) => void;
+}
+
+/** GET /config: known before sign-in. */
+export interface AppConfig {
+  mode: 'local' | 'hosted';
+  /** Whether this server can drive a browser (local only). */
+  automation: boolean;
+  auth: { publishable_key: string } | null;
 }

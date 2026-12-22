@@ -83,6 +83,7 @@ Database bootstrap: `init_db()` on startup; `_migrate_add_missing_columns()` add
 
 ## Frontend integration
 
+- `src/api/core.py` / `automation.py` — user-scoped routes vs local-only browser automation; hosting in `docs/hosting.md`.
 - `frontend/src/hooks/useAgent.ts` — discovery, apply, continue, review submit, task polling (one `startTask` path).
 - `frontend/src/utils/jobs.ts` — which buttons a job row shows per status (`actionsForStatus`); never a Submit action.
 - `frontend/src/components/ui/DiffReviewModal.tsx` — draft panel, chips vs `<select>`, cover letter first.

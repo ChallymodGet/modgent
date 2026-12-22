@@ -37,6 +37,20 @@ describe('actionsForStatus', () => {
   });
 });
 
+describe('actionsForStatus without automation (hosted)', () => {
+  it('offers only Mark applied before applying', () => {
+    for (const status of ['Not Reviewed', 'Needs you', 'Pending Review', 'Ready to Submit']) {
+      expect(actionsForStatus(status, { automation: false })).toEqual([
+        { label: 'Mark applied', kind: 'status', status: 'Applied', variant: 'primary' },
+      ]);
+    }
+  });
+
+  it('keeps the follow-up statuses after applying', () => {
+    expect(actionsForStatus('Applied', { automation: false }).map((a) => a.status)).toEqual(['Interviewing', 'Ghosted']);
+  });
+});
+
 describe('groupJobsByStatus', () => {
   it('puts jobs that need the user first and unknown statuses last', () => {
     const groups = groupJobsByStatus([

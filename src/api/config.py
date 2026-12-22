@@ -1,6 +1,7 @@
 from pathlib import Path
-from typing import Dict
+from typing import Dict, List, Literal
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Project root, computed relative to this file so the app is portable across
@@ -55,7 +56,48 @@ class Settings(BaseSettings):
     browser_wellfound_profile_path: str = str(BASE_DIR / "browser_profile" / "search_wellfound")
     browser_channel: str = "msedge"
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
+    # --- Deployment ---
+    # "local": one person on their own machine, no sign-in, browser automation on.
+    # "hosted": many signed-in users; automation runs in the browser extension instead.
+    app_mode: Literal["local", "hosted"] = "local"
+    # Postgres URL in hosted mode (set by the database integration). Empty means
+    # the SQLite file at db_path.
+    database_url: str = ""
+    # Where uploaded CVs live: the uploads_dir folder, or private Vercel Blob.
+    cv_storage: Literal["local", "blob"] = "local"
+
+    # --- Sign-in (hosted mode) ---
+    # The API accepts RS256 session tokens signed by the sign-in provider:
+    # its JWKS URL, issuer, and the site origins allowed to use them.
+    auth_jwks_url: str = ""
+    auth_issuer: str = ""
+    auth_authorized_parties: List[str] = []
+    # Handed to the frontend so it can render sign-in. Public by design.
+    auth_publishable_key: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "AUTH_PUBLISHABLE_KEY", "CLERK_PUBLISHABLE_KEY", "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"
+        ),
+    )
+
+    @property
+    def automation_enabled(self) -> bool:
+        return self.app_mode == "local"
+
+    def hosted_config_problems(self) -> List[str]:
+        """What a hosted deployment is missing. Empty means it can start."""
+        if self.app_mode != "hosted":
+            return []
+        problems = []
+        if not self.database_url:
+            problems.append("DATABASE_URL is not set (hosted mode needs Postgres, not the SQLite file).")
+        if self.cv_storage != "blob":
+            problems.append("CV_STORAGE must be 'blob' (function disks are temporary).")
+        if not (self.auth_jwks_url and self.auth_issuer):
+            problems.append("AUTH_JWKS_URL and AUTH_ISSUER are required to verify sign-ins.")
+        return problems
+
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", populate_by_name=True, extra="ignore")
 
 
 settings = Settings()

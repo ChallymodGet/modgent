@@ -1,0 +1,21 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "frontend": {
+      "root": "frontend",
+      "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
+    },
+    "api": {
+      "root": ".",
+      "entrypoint": "src/api/main.py"
+    }
+  },
+  "rewrites": [
+    { "source": "/config", "destination": { "service": "api" } },
+    { "source": "/jobs(.*)", "destination": { "service": "api" } },
+    { "source": "/profile(.*)", "destination": { "service": "api" } },
+    { "source": "/automation/(.*)", "destination": { "service": "api" } },
+    { "source": "/learned-answers(.*)", "destination": { "service": "api" } },
+    { "source": "/(.*)", "destination": { "service": "frontend" } }
+  ]
+}

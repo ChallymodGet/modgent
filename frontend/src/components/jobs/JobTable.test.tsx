@@ -53,4 +53,12 @@ describe('JobTable', () => {
     expect(handlers.setStatus).toHaveBeenCalledWith('9', 'Applied');
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
+
+  it('offers Mark applied instead of Apply when the server cannot automate', async () => {
+    const setStatus = vi.fn();
+    render(<JobTable jobs={[job({ job_id: '3' })]} total={1} whenNone="" actions={{ setStatus }} />);
+    expect(screen.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Mark applied' }));
+    expect(setStatus).toHaveBeenCalledWith('3', 'Applied');
+  });
 });

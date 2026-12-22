@@ -3,16 +3,42 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
+import sqlalchemy as sa
 from pydantic import BaseModel
 from sqlmodel import Field, Session, SQLModel, create_engine, select
 
 from src.api.config import settings
+from src.api.storage import cv_store
 
-# Database Configuration — path is derived from Settings (project-relative,
-# overridable via AI_JOB_AGENT env vars / .env), not a hardcoded machine path.
-Path(settings.db_path).parent.mkdir(parents=True, exist_ok=True)
-DB_PATH = f"sqlite:///{settings.db_path}"
-engine = create_engine(DB_PATH, echo=False)
+# The single user of a local install. Rows from before accounts existed
+# belong to this user too, so local mode keeps working unchanged.
+LOCAL_USER = "local"
+
+
+def database_url() -> str:
+    """Postgres when DATABASE_URL is set (hosted), otherwise the local SQLite file."""
+    url = settings.database_url.strip()
+    if not url:
+        Path(settings.db_path).parent.mkdir(parents=True, exist_ok=True)
+        return f"sqlite:///{settings.db_path}"
+    # Providers hand out postgres:// or postgresql://; SQLAlchemy needs the driver named.
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
+
+
+_url = database_url()
+engine = create_engine(
+    _url,
+    echo=False,
+    # Serverless instances sleep between requests; check a pooled connection before using it.
+    pool_pre_ping=not _url.startswith("sqlite"),
+)
+
+
+def owner_field():
+    return Field(default=LOCAL_USER, index=True)
 
 # --- Models ---
 
@@ -32,7 +58,10 @@ JOB_STATUSES = (
 class Job(SQLModel, table=True):
     __tablename__ = "jobs"
 
+    # Globally unique. Local jobs keep the board's id; hosted jobs are
+    # prefixed with their owner so two users can save the same posting.
     job_id: str = Field(primary_key=True)
+    user_id: str = owner_field()
     title: str
     company: str
     location: str
@@ -48,6 +77,7 @@ class Task(SQLModel, table=True):
     __tablename__ = "tasks"
 
     task_id: str = Field(primary_key=True)
+    user_id: str = owner_field()
     task_type: str  # 'discovery' or 'apply'
     status: str  # 'pending', 'running', 'completed', 'failed'
     job_id: Optional[str] = Field(default=None, foreign_key="jobs.job_id")
@@ -80,9 +110,12 @@ class LearnedAnswer(SQLModel, table=True):
     """
 
     __tablename__ = "learned_answers"
+    # One saved answer per question per user.
+    __table_args__ = (sa.Index("uq_learned_answers_user_question", "user_id", "question_key", unique=True),)
 
     id: Optional[int] = Field(default=None, primary_key=True)
-    question_key: str = Field(unique=True, index=True)
+    user_id: str = owner_field()
+    question_key: str = Field(index=True)
     question: str
     answer: str
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
@@ -90,15 +123,14 @@ class LearnedAnswer(SQLModel, table=True):
 
 class Profile(SQLModel, table=True):
     """
-    Single-row table holding the candidate's personal details, target-role
-    preferences, recurring application answers, and CV location. Replaces
-    the hardcoded values that used to live in config.py / contact_info.py /
-    application_preferences.py — all of it is now editable from the UI.
+    One row per user: personal details, target-role preferences, recurring
+    application answers, and where their CV is stored. Edited from the UI.
     """
 
     __tablename__ = "profile"
 
-    id: int = Field(default=1, primary_key=True)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: str = Field(default=LOCAL_USER, unique=True, index=True)
     name: str = ""
     email: str = ""
     phone: str = ""
@@ -124,7 +156,7 @@ class Profile(SQLModel, table=True):
         self.recurring_answers_json = json.dumps(answers or {})
 
     def has_cv(self) -> bool:
-        return bool(self.cv_path) and Path(self.cv_path).is_file()
+        return cv_store().exists(self.cv_path)
 
 
 # --- API-facing schemas (not DB tables) ---
@@ -187,41 +219,65 @@ def profile_to_out(profile: Profile) -> ProfileOut:
 # --- Database Operations ---
 
 
-def init_db():
-    SQLModel.metadata.create_all(engine)
-    _migrate_add_missing_columns()
+def init_db(bind=None):
+    bind = bind or engine
+    SQLModel.metadata.create_all(bind)
+    migrate(bind)
 
 
-def _migrate_add_missing_columns():
-    """
-    SQLModel's create_all() only creates tables that don't exist yet — it
-    never alters existing ones. Since `tasks.job_id` was added after this
-    project's jobs.db was first created, add it here if it's missing so
-    existing databases don't break instead of requiring a full migration
-    tool for one column.
-    """
-    import sqlalchemy as sa
+# Columns added after the first release, per table. create_all() never alters
+# existing tables, so older databases get them here. Add-only: no data moves.
+_ADDED_COLUMNS = {
+    "tasks": {"job_id": "VARCHAR", "progress": "VARCHAR"},
+    "answers": {"choices": "VARCHAR", "kind": "VARCHAR"},
+}
+_OWNED_TABLES = ("jobs", "tasks", "learned_answers", "profile")
 
-    inspector = sa.inspect(engine)
-    statements = []
+
+def migrate(bind) -> None:
+    """Brings an existing database up to the current schema. Safe to run on every start."""
+    inspector = sa.inspect(bind)
     tables = set(inspector.get_table_names())
+    statements = []
 
-    if "tasks" in tables:
-        existing_columns = {col["name"] for col in inspector.get_columns("tasks")}
-        if "job_id" not in existing_columns:
-            statements.append("ALTER TABLE tasks ADD COLUMN job_id VARCHAR")
-        if "progress" not in existing_columns:
-            statements.append("ALTER TABLE tasks ADD COLUMN progress VARCHAR")
+    for table, columns in _ADDED_COLUMNS.items():
+        if table not in tables:
+            continue
+        existing = {col["name"] for col in inspector.get_columns(table)}
+        statements += [
+            f"ALTER TABLE {table} ADD COLUMN {name} {kind}"
+            for name, kind in columns.items()
+            if name not in existing
+        ]
 
-    if "answers" in tables:
-        answer_columns = {col["name"] for col in inspector.get_columns("answers")}
-        if "choices" not in answer_columns:
-            statements.append("ALTER TABLE answers ADD COLUMN choices VARCHAR")
-        if "kind" not in answer_columns:
-            statements.append("ALTER TABLE answers ADD COLUMN kind VARCHAR")
+    # Accounts: every row gets an owner; rows from before accounts belong to the local user.
+    for table in _OWNED_TABLES:
+        if table not in tables:
+            continue
+        existing = {col["name"] for col in inspector.get_columns(table)}
+        if "user_id" not in existing:
+            statements.append(f"ALTER TABLE {table} ADD COLUMN user_id VARCHAR NOT NULL DEFAULT '{LOCAL_USER}'")
+        unique = table == "profile"
+        statements.append(
+            f"CREATE {'UNIQUE ' if unique else ''}INDEX IF NOT EXISTS ix_{table}_user_id ON {table} (user_id)"
+        )
+
+    # Saved answers used to be unique per question; now they're unique per user and question.
+    if "learned_answers" in tables:
+        indexes = {index["name"]: index for index in inspector.get_indexes("learned_answers")}
+        old = indexes.get("ix_learned_answers_question_key")
+        if old and old.get("unique"):
+            statements += [
+                "DROP INDEX ix_learned_answers_question_key",
+                "CREATE INDEX ix_learned_answers_question_key ON learned_answers (question_key)",
+            ]
+        statements.append(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_learned_answers_user_question "
+            "ON learned_answers (user_id, question_key)"
+        )
 
     if statements:
-        with engine.begin() as conn:
+        with bind.begin() as conn:
             for statement in statements:
                 conn.execute(sa.text(statement))
 
@@ -244,28 +300,25 @@ def get_session():
         yield session
 
 
-def get_or_create_profile(session: Session) -> Profile:
+def get_or_create_profile(session: Session, user_id: str = LOCAL_USER) -> Profile:
     """
-    Returns the single Profile row, creating it from the Settings() seed
-    values the first time the app runs.
+    The user's Profile, created on first use. The local user is seeded from
+    Settings (.env); hosted users start with only the generic defaults, so
+    the operator's own details never leak into someone else's profile.
     """
-    profile = session.get(Profile, 1)
+    profile = session.exec(select(Profile).where(Profile.user_id == user_id)).first()
     if profile:
         return profile
 
     profile = Profile(
-        id=1,
-        name=settings.name,
-        email=settings.email,
-        phone=settings.phone,
-        linkedin_url=settings.linkedin_url,
-        portfolio_url=settings.portfolio_url,
-        location=settings.location,
-        country=settings.country,
+        user_id=user_id,
         job_search_location=settings.job_search_location,
         target_roles=settings.target_roles,
         min_match_score=settings.min_match_score,
     )
+    if user_id == LOCAL_USER:
+        for field in ("name", "email", "phone", "linkedin_url", "portfolio_url", "location", "country"):
+            setattr(profile, field, getattr(settings, field))
     profile.set_recurring_answers(settings.recurring_answers)
     session.add(profile)
     session.commit()
@@ -273,15 +326,18 @@ def get_or_create_profile(session: Session) -> Profile:
     return profile
 
 
-# Utility functions to maintain some compatibility with old database.py logic
-def save_job(job_data: dict, score: int):
+def scoped_job_id(user_id: str, board_job_id: str) -> str:
+    """Local jobs keep the board's id; other users' ids are prefixed so they never collide."""
+    return board_job_id if user_id == LOCAL_USER else f"{user_id}:{board_job_id}"
+
+
+def save_job(job_data: dict, score: int, user_id: str = LOCAL_USER):
+    job_id = scoped_job_id(user_id, job_data["job_id"])
     with Session(engine) as session:
-        # Check if exists
-        statement = select(Job).where(Job.job_id == job_data["job_id"])
-        existing = session.exec(statement).first()
-        if not existing:
+        if not session.get(Job, job_id):
             job = Job(
-                job_id=job_data["job_id"],
+                job_id=job_id,
+                user_id=user_id,
                 title=job_data["title"],
                 company=job_data["company"],
                 location=job_data["location"],
@@ -309,9 +365,9 @@ def update_job_status(job_id: str, status: str):
     return None
 
 
-def query_jobs(session: Session, status: Optional[str] = None) -> List[Job]:
-    """Jobs, best match first, optionally limited to one status."""
-    query = select(Job).order_by(Job.match_score.desc())
+def query_jobs(session: Session, status: Optional[str] = None, user_id: str = LOCAL_USER) -> List[Job]:
+    """The user's jobs, best match first, optionally limited to one status."""
+    query = select(Job).where(Job.user_id == user_id).order_by(Job.match_score.desc())
     if status:
         query = query.where(Job.status == status)
     return session.exec(query).all()

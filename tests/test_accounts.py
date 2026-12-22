@@ -1,0 +1,338 @@
+"""Accounts: the migration from the single-user database, sign-in checks, and per-user isolation."""
+import subprocess
+import sys
+import time
+
+import jwt
+import pytest
+import sqlalchemy as sa
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
+from sqlmodel import Session, select
+
+from src.api import auth, core, storage
+from src.api.config import Settings, settings
+from src.api.models import (
+    LOCAL_USER,
+    ApplicationAnswer,
+    Job,
+    LearnedAnswer,
+    Profile,
+    Task,
+    database_url,
+    get_or_create_profile,
+    init_db,
+    save_job,
+)
+
+ISSUER = "https://clerk.example.test"
+SITE = "https://modgent.example.test"
+
+# --- The migration ---
+
+# The schema of a database created before accounts existed (copied from a real jobs.db).
+OLD_SCHEMA = [
+    """CREATE TABLE jobs (job_id TEXT PRIMARY KEY, title TEXT, company TEXT, location TEXT, url TEXT,
+       description TEXT, match_score INTEGER, source TEXT, status TEXT DEFAULT 'Not Reviewed',
+       date_added TEXT DEFAULT CURRENT_TIMESTAMP)""",
+    """CREATE TABLE tasks (task_id VARCHAR NOT NULL, task_type VARCHAR NOT NULL, status VARCHAR NOT NULL,
+       created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, result VARCHAR, job_id VARCHAR,
+       progress VARCHAR, PRIMARY KEY (task_id))""",
+    """CREATE TABLE answers (answer_id INTEGER NOT NULL, job_id VARCHAR NOT NULL, question VARCHAR NOT NULL,
+       draft_answer VARCHAR NOT NULL, final_answer VARCHAR, is_reviewed BOOLEAN NOT NULL, choices VARCHAR,
+       kind VARCHAR, PRIMARY KEY (answer_id), FOREIGN KEY(job_id) REFERENCES jobs (job_id))""",
+    """CREATE TABLE learned_answers (id INTEGER NOT NULL, question_key VARCHAR NOT NULL, question VARCHAR NOT NULL,
+       answer VARCHAR NOT NULL, updated_at DATETIME NOT NULL, PRIMARY KEY (id))""",
+    "CREATE UNIQUE INDEX ix_learned_answers_question_key ON learned_answers (question_key)",
+    """CREATE TABLE profile (id INTEGER NOT NULL, name VARCHAR NOT NULL, email VARCHAR NOT NULL,
+       phone VARCHAR NOT NULL, linkedin_url VARCHAR NOT NULL, portfolio_url VARCHAR NOT NULL,
+       location VARCHAR NOT NULL, country VARCHAR NOT NULL, job_search_location VARCHAR NOT NULL,
+       target_roles VARCHAR NOT NULL, min_match_score INTEGER NOT NULL, recurring_answers_json VARCHAR NOT NULL,
+       cv_path VARCHAR NOT NULL, cv_filename VARCHAR NOT NULL, cv_uploaded_at DATETIME, PRIMARY KEY (id))""",
+    "INSERT INTO jobs (job_id, title, company, location, url, description, match_score, source) VALUES ('42', 'Designer', 'Acme', 'Remote', 'u', 'd', 80, 'LinkedIn')",
+    "INSERT INTO tasks VALUES ('t1', 'discovery', 'completed', '2026-01-01', '2026-01-01', 'ok', NULL, NULL)",
+    "INSERT INTO answers VALUES (1, '42', 'Why us?', 'Because', NULL, 0, NULL, NULL)",
+    "INSERT INTO learned_answers VALUES (1, 'notice period', 'Notice period', 'Two weeks', '2026-01-01')",
+    "INSERT INTO profile VALUES (1, 'Ada', 'ada@example.com', '', '', '', '', '', 'UK', 'Designer', 40, '{}', '', '', NULL)",
+]
+
+
+def test_old_single_user_database_migrates_without_losing_anything(tmp_path):
+    old = sa.create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    with old.begin() as conn:
+        for statement in OLD_SCHEMA:
+            conn.execute(sa.text(statement))
+
+    init_db(old)
+    init_db(old)  # runs on every start, so it must be repeatable
+
+    with Session(old) as db:
+        assert db.get(Job, "42").user_id == LOCAL_USER
+        assert db.get(Task, "t1").user_id == LOCAL_USER
+        assert db.get(ApplicationAnswer, 1).question == "Why us?"
+        profile = db.exec(select(Profile)).one()
+        assert (profile.id, profile.user_id, profile.name) == (1, LOCAL_USER, "Ada")
+        assert db.exec(select(LearnedAnswer)).one().user_id == LOCAL_USER
+
+        # Saved answers are now unique per user, not globally.
+        db.add(LearnedAnswer(user_id="user_b", question_key="notice period", question="Notice period", answer="A month"))
+        db.commit()
+        db.add(LearnedAnswer(user_id="user_b", question_key="notice period", question="Notice period", answer="Dup"))
+        with pytest.raises(sa.exc.IntegrityError):
+            db.commit()
+        db.rollback()
+        # One profile per user.
+        db.add(Profile(user_id=LOCAL_USER))
+        with pytest.raises(sa.exc.IntegrityError):
+            db.commit()
+
+
+def test_database_url_picks_sqlite_or_postgres(monkeypatch):
+    monkeypatch.setattr(settings, "database_url", "")
+    assert database_url().startswith("sqlite:///")
+    monkeypatch.setattr(settings, "database_url", "postgres://u:p@host/db?sslmode=require")
+    assert database_url() == "postgresql+psycopg://u:p@host/db?sslmode=require"
+    monkeypatch.setattr(settings, "database_url", "postgresql://u:p@host/db")
+    assert database_url() == "postgresql+psycopg://u:p@host/db"
+
+
+def test_hosted_mode_lists_what_is_missing():
+    assert Settings(app_mode="local").hosted_config_problems() == []
+    problems = Settings(app_mode="hosted", database_url="", cv_storage="local").hosted_config_problems()
+    assert len(problems) == 3
+    ready = Settings(app_mode="hosted", database_url="postgres://x", cv_storage="blob",
+                     auth_jwks_url=f"{ISSUER}/jwks", auth_issuer=ISSUER)
+    assert ready.hosted_config_problems() == []
+
+
+def test_hosted_app_never_loads_browser_automation(tmp_path):
+    """The hosted server must start without Playwright and without automation routes."""
+    script = (
+        "import sys; from src.api.main import app; "
+        "paths = set(app.openapi()['paths']); "
+        "assert '/automation/discovery' not in paths and '/jobs' in paths, paths; "
+        "assert not any(m.startswith('playwright') for m in sys.modules), 'playwright imported'; "
+        "print('ok')"
+    )
+    env = {
+        "APP_MODE": "hosted",
+        "DATABASE_URL": f"sqlite:///{tmp_path / 'h.db'}",
+        "CV_STORAGE": "blob",
+        "AUTH_JWKS_URL": f"{ISSUER}/.well-known/jwks.json",
+        "AUTH_ISSUER": ISSUER,
+        "SYSTEMROOT": __import__("os").environ.get("SYSTEMROOT", ""),
+        "PATH": __import__("os").environ.get("PATH", ""),
+    }
+    result = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
+
+
+# --- Sign-in ---
+
+
+@pytest.fixture(scope="module")
+def signing_key():
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+@pytest.fixture
+def hosted(monkeypatch, signing_key, session, tmp_path):
+    """Hosted mode against the test database, with a fake JWKS and an in-memory CV store."""
+    monkeypatch.setattr(settings, "app_mode", "hosted")
+    monkeypatch.setattr(settings, "auth_issuer", ISSUER)
+    monkeypatch.setattr(settings, "auth_jwks_url", f"{ISSUER}/.well-known/jwks.json")
+    monkeypatch.setattr(settings, "auth_authorized_parties", [SITE])
+    monkeypatch.setattr(settings, "auth_publishable_key", "pk_test_123")
+
+    class FakeJwks:
+        def get_signing_key_from_jwt(self, token):
+            return type("Key", (), {"key": signing_key.public_key()})()
+
+    monkeypatch.setattr(auth, "_jwks_client", lambda: FakeJwks())
+
+    class MemoryStore:
+        def __init__(self):
+            self.files = {}
+
+        def save(self, user_id, data):
+            ref = f"cv/{user_id}/{len(self.files)}.pdf"
+            self.files[ref] = data
+            return ref
+
+        def delete(self, ref):
+            self.files.pop(ref, None)
+
+        def exists(self, ref):
+            return ref in self.files
+
+    store = MemoryStore()
+    monkeypatch.setattr(core, "cv_store", lambda: store)
+    monkeypatch.setattr(storage, "cv_store", lambda: store)
+    import src.api.models as models
+    monkeypatch.setattr(models, "cv_store", lambda: store)
+
+    # Only the core routes exist in hosted mode.
+    from fastapi import FastAPI
+
+    hosted_app = FastAPI()
+    hosted_app.include_router(core.router)
+    with TestClient(hosted_app) as client:
+        client.store = store
+        yield client
+
+
+def token_for(key, sub="user_a", **overrides):
+    now = int(time.time())
+    claims = {"sub": sub, "iss": ISSUER, "iat": now, "exp": now + 300, "azp": SITE, **overrides}
+    return jwt.encode(claims, key, algorithm="RS256")
+
+
+def as_user(key, sub="user_a", **overrides):
+    return {"Authorization": f"Bearer {token_for(key, sub, **overrides)}"}
+
+
+def test_hosted_config_exposes_mode_and_publishable_key(hosted):
+    assert hosted.get("/config").json() == {
+        "mode": "hosted",
+        "automation": False,
+        "auth": {"publishable_key": "pk_test_123"},
+    }
+
+
+def test_local_mode_needs_no_sign_in(client):
+    assert client.get("/profile").status_code == 200
+    assert client.get("/config").json()["automation"] is True
+
+
+@pytest.mark.parametrize("path", ["/jobs", "/profile", "/automation/tasks", "/learned-answers"])
+def test_hosted_requests_without_a_token_are_refused(hosted, path):
+    response = hosted.get(path)
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"exp": int(time.time()) - 600},  # expired
+        {"iss": "https://someone-else.test"},  # another issuer
+        {"azp": "https://evil.example"},  # issued for another site
+        {"sub": LOCAL_USER},  # reserved for the single-user install
+    ],
+    ids=["expired", "wrong-issuer", "wrong-site", "reserved-user"],
+)
+def test_bad_tokens_are_refused(hosted, signing_key, overrides):
+    assert hosted.get("/profile", headers=as_user(signing_key, **overrides)).status_code == 401
+
+
+def test_tokens_signed_by_another_key_are_refused(hosted):
+    other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    assert hosted.get("/profile", headers=as_user(other)).status_code == 401
+
+
+def test_hosted_profiles_are_per_user_and_not_seeded_with_the_operators_details(hosted, signing_key, monkeypatch):
+    monkeypatch.setattr(settings, "name", "Site Owner")
+    a, b = as_user(signing_key, "user_a"), as_user(signing_key, "user_b")
+
+    assert hosted.get("/profile", headers=a).json()["name"] == ""
+    hosted.put("/profile", headers=a, json={"name": "Ada"})
+
+    assert hosted.get("/profile", headers=a).json()["name"] == "Ada"
+    assert hosted.get("/profile", headers=b).json()["name"] == ""
+
+
+def test_users_cannot_see_or_change_each_others_data(hosted, signing_key, session):
+    a, b = as_user(signing_key, "user_a"), as_user(signing_key, "user_b")
+    save_job({"job_id": "99", "title": "Designer", "company": "Acme", "location": "Remote",
+              "url": "u", "description": "d"}, 80, user_id="user_a")
+    session.add(Task(task_id="ta", user_id="user_a", task_type="discovery", status="completed"))
+    session.add(LearnedAnswer(id=7, user_id="user_a", question_key="q", question="Q", answer="secret"))
+    session.commit()
+
+    job_id = hosted.get("/jobs", headers=a).json()[0]["job_id"]
+    assert job_id == "user_a:99"
+
+    assert hosted.get("/jobs", headers=b).json() == []
+    assert hosted.get(f"/jobs/{job_id}", headers=b).status_code == 404
+    assert hosted.patch(f"/jobs/{job_id}", headers=b, params={"status": "Applied"}).status_code == 404
+    assert hosted.get(f"/automation/apply/{job_id}/questions", headers=b).status_code == 404
+    assert hosted.get("/automation/tasks", headers=b).json() == []
+    assert hosted.get("/automation/tasks/ta", headers=b).status_code == 404
+    assert hosted.get("/learned-answers", headers=b).json() == []
+    assert hosted.delete("/learned-answers/7", headers=b).status_code == 404
+
+    # The owner still can.
+    assert hosted.patch(f"/jobs/{job_id}", headers=a, params={"status": "Applied"}).json()["status"] == "Applied"
+    assert hosted.delete("/learned-answers/7", headers=a).status_code == 200
+
+
+def test_two_users_can_save_the_same_posting(session):
+    posting = {"job_id": "123", "title": "T", "company": "C", "location": "L", "url": "u", "description": "d"}
+    assert save_job(posting, 70, user_id="user_a")
+    assert save_job(posting, 70, user_id="user_b")
+    assert save_job(posting, 70, user_id="user_a") is None  # already saved for this user
+    assert {job.job_id for job in session.exec(select(Job)).all()} == {"user_a:123", "user_b:123"}
+
+
+# --- CVs ---
+
+PDF = b"%PDF-1.4 test"
+
+
+def test_cv_upload_is_stored_per_user_and_replaces_the_old_file(hosted, signing_key):
+    a = as_user(signing_key, "user_a")
+    first = hosted.post("/profile/cv", headers=a, files={"file": ("cv.pdf", PDF, "application/pdf")})
+    assert first.status_code == 200 and first.json()["has_cv"] is True
+    hosted.post("/profile/cv", headers=a, files={"file": ("cv2.pdf", PDF, "application/pdf")})
+
+    assert list(hosted.store.files) == ["cv/user_a/1.pdf"]  # the first file was deleted
+    assert hosted.get("/profile", headers=as_user(signing_key, "user_b")).json()["has_cv"] is False
+
+
+@pytest.mark.parametrize(
+    "name, body, status",
+    [("cv.pdf", b"not a pdf", 400), ("cv.pdf", b"%PDF" + b"x" * (5 * 1024 * 1024), 413)],
+    ids=["not-a-pdf", "too-large"],
+)
+def test_cv_upload_checks_content_and_size(hosted, signing_key, name, body, status):
+    response = hosted.post("/profile/cv", headers=as_user(signing_key), files={"file": (name, body, "application/pdf")})
+    assert response.status_code == status
+
+
+def test_local_cv_store_round_trip(tmp_path):
+    store = storage.LocalCvStore(str(tmp_path / "cv"))
+    ref = store.save("anyone", PDF)
+    assert store.exists(ref)
+    with store.local_path(ref) as path:
+        assert path.read_bytes() == PDF
+    store.delete(ref)
+    store.delete(ref)  # missing files are fine
+    assert not store.exists(ref)
+
+
+def test_blob_cv_store_keeps_files_private_and_under_the_user(monkeypatch):
+    import vercel.blob.sync as blob
+
+    calls = {}
+
+    def fake_put(pathname, body, *, access, content_type=None, **_):
+        calls["put"] = (pathname, access, content_type)
+        return type("Put", (), {"pathname": pathname})()
+
+    monkeypatch.setattr(blob, "put_blob", fake_put)
+    monkeypatch.setattr(blob, "delete_blob", lambda ref: calls.setdefault("delete", ref))
+
+    store = storage.BlobCvStore()
+    ref = store.save("user_a", PDF)
+    store.delete(ref)
+
+    pathname, access, content_type = calls["put"]
+    assert pathname.startswith("cv/user_a/") and pathname.endswith(".pdf")
+    assert (access, content_type) == ("private", "application/pdf")
+    assert calls["delete"] == ref
+
+
+def test_local_user_profile_is_still_seeded_from_settings(session, monkeypatch):
+    monkeypatch.setattr(settings, "name", "Ada From Env")
+    assert get_or_create_profile(session).name == "Ada From Env"

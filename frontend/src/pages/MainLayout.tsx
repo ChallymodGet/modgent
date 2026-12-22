@@ -4,7 +4,7 @@ import { useJobs, useAutomation, useApplicationReview } from '../hooks/useAgent'
 import { useTheme } from '../hooks/useTheme';
 import { apiRequest, errorMessage } from '../utils/api';
 import { isFinished, isRunningDiscovery, parseProgress } from '../utils/tasks';
-import type { JobActions } from '../types';
+import type { AppConfig, JobActions } from '../types';
 import { Button } from '../components/ui/Button';
 import { DiffReviewModal } from '../components/ui/DiffReviewModal';
 import { SCAN_FALLBACK } from '../components/ui/DiscoveryScan';
@@ -16,7 +16,7 @@ import { JobsView } from '../views/JobsView';
 import { ProfileView } from '../views/ProfileView';
 import { LedgerView } from '../views/LedgerView';
 
-export default function MainLayout() {
+export default function MainLayout({ config }: { config: AppConfig }) {
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [notice, setNotice] = useState<string | null>(null);
   const { theme, setTheme } = useTheme();
@@ -38,8 +38,8 @@ export default function MainLayout() {
 
   const handleDiscovery = withNotice(triggerDiscovery);
   const jobActions: JobActions = {
-    apply: withNotice(triggerApply),
-    continue: withNotice(triggerContinue),
+    // Hosted mode can't drive a browser; the user applies on the site and marks it.
+    ...(config.automation && { apply: withNotice(triggerApply), continue: withNotice(triggerContinue) }),
     setStatus: withNotice(async (jobId: string, status: string) => {
       await apiRequest('PATCH', `/jobs/${jobId}`, { params: { status } });
       await refresh();
@@ -94,17 +94,19 @@ export default function MainLayout() {
           <div className="flex shrink-0 items-center gap-2 md:gap-3">
             <ThemeSwitch theme={theme} onChange={setTheme} className="hidden sm:grid" />
             <ThemeToggle theme={theme} onChange={setTheme} className="sm:hidden" />
-            <Button variant="primary" size="sm" onClick={handleDiscovery} isLoading={!!activeTaskId} className="max-md:h-9">
-              <Search size={14} strokeWidth={1.75} />
-              {activeTaskId ? (
-                'Scanning'
-              ) : (
-                <>
-                  <span className="sm:hidden">Scan</span>
-                  <span className="hidden sm:inline">Start discovery</span>
-                </>
-              )}
-            </Button>
+            {config.automation && (
+              <Button variant="primary" size="sm" onClick={handleDiscovery} isLoading={!!activeTaskId} className="max-md:h-9">
+                <Search size={14} strokeWidth={1.75} />
+                {activeTaskId ? (
+                  'Scanning'
+                ) : (
+                  <>
+                    <span className="sm:hidden">Scan</span>
+                    <span className="hidden sm:inline">Start discovery</span>
+                  </>
+                )}
+              </Button>
+            )}
           </div>
         </header>
 

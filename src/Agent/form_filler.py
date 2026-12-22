@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 import re
 from typing import List, Dict, Tuple, Optional
-from src.api.models import ApplicationAnswer, LearnedAnswer
+from src.api.models import LOCAL_USER, ApplicationAnswer, LearnedAnswer
 from sqlmodel import Session, select
 
 async def get_field_identifier(page, input_element):
@@ -223,14 +223,14 @@ def find_learned_answer(field_text: str, learned: Dict[str, str]) -> Optional[st
     return None
 
 
-def load_learned_map(session: Optional[Session]) -> Dict[str, str]:
+def load_learned_map(session: Optional[Session], user_id: str = LOCAL_USER) -> Dict[str, str]:
     if session is None:
         return {}
-    rows = session.exec(select(LearnedAnswer)).all()
+    rows = session.exec(select(LearnedAnswer).where(LearnedAnswer.user_id == user_id)).all()
     return {row.question_key: row.answer for row in rows}
 
 
-def remember_answer(session: Session, question: str, answer: str) -> bool:
+def remember_answer(session: Session, question: str, answer: str, user_id: str = LOCAL_USER) -> bool:
     """
     Saves a user-provided answer for reuse. Protected questions and blanks
     are ignored. Returns True when a new answer was stored or an old one changed.
@@ -241,7 +241,9 @@ def remember_answer(session: Session, question: str, answer: str) -> bool:
     if not cleaned or len(key) < 3 or not label or is_protected_field(question):
         return False
 
-    existing = session.exec(select(LearnedAnswer).where(LearnedAnswer.question_key == key)).first()
+    existing = session.exec(
+        select(LearnedAnswer).where(LearnedAnswer.user_id == user_id, LearnedAnswer.question_key == key)
+    ).first()
     if existing:
         if existing.answer.strip() == cleaned:
             return False
@@ -252,6 +254,7 @@ def remember_answer(session: Session, question: str, answer: str) -> bool:
         return True
 
     session.add(LearnedAnswer(
+        user_id=user_id,
         question_key=key,
         question=label,
         answer=cleaned,

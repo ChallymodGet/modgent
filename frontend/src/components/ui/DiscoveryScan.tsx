@@ -1,48 +1,53 @@
-import React from 'react';
+import type { TaskProgress } from '../../utils/tasks';
+import { Card, Dot, SweepBar, type DotTone } from './Surface';
 
 const BOARDS = ['LinkedIn', 'Indeed', 'Wellfound'] as const;
 
-export interface ScanProgress {
-  phase?: string;
-  found?: number;
-  message?: string;
-  boards?: Record<string, string>;
-  counts?: Record<string, number>;
-}
+export const SCAN_FALLBACK = 'Searching in the background';
 
-export function parseScanProgress(raw: unknown): ScanProgress | null {
-  if (!raw || typeof raw !== 'string') return null;
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch {
-    return null;
+/** What to print beside a board, given its state and the run's phase. */
+export function boardLabel(state: string, phase: string | undefined, count: number | undefined): string {
+  if (state === 'failed') return 'Failed';
+  if (phase === 'preparing') return 'Waiting';
+  if (phase === 'scoring') return 'Done';
+  switch (state) {
+    case 'check':
+      return 'Needs you';
+    case 'opening':
+      return 'Opening';
+    case 'reading':
+      return count ? String(count) : 'Reading';
+    case 'done':
+      return count != null ? String(count) : 'Done';
+    default:
+      return 'Queued';
   }
 }
 
-export function DiscoveryScan({ progress, fallback }: { progress: ScanProgress | null; fallback?: string }) {
+export function boardTone(state: string, phase: string | undefined): DotTone {
+  if (state === 'failed') return 'danger';
+  if (state === 'done' || phase === 'scoring') return 'success';
+  if (state === 'check') return 'warning';
+  if (state === 'reading' || state === 'opening') return 'accent';
+  return 'muted';
+}
+
+export function DiscoveryScan({ progress, fallback }: { progress: TaskProgress | null; fallback?: string | null }) {
   const phase = progress?.phase;
   const boards = progress?.boards ?? {};
   const counts = progress?.counts ?? {};
-  const message = progress?.message || fallback || 'Searching in the background';
-  const found = progress?.found ?? 0;
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
-      <div className="relative h-1 overflow-hidden bg-surface-muted">
-        <div
-          className="absolute inset-y-0 w-1/3 bg-accent/80"
-          style={{ animation: 'scan-sweep 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite' }}
-        />
-      </div>
+    <Card className="overflow-hidden">
+      <SweepBar className="h-1" barClassName="w-1/3 bg-accent/80" duration="2.2s" />
 
       <div className="space-y-4 px-4 py-4">
         <div className="flex items-end justify-between gap-3">
           <div>
             <p className="text-[11px] font-medium tracking-wide text-ink-faint">Background search</p>
-            <p className="mt-1 text-sm font-medium tracking-tight text-ink">{message}</p>
+            <p className="mt-1 text-sm font-medium tracking-tight text-ink">{progress?.message || fallback || SCAN_FALLBACK}</p>
           </div>
-          <p className="font-mono text-2xl tabular-nums leading-none text-ink">{found}</p>
+          <p className="font-mono text-2xl tabular-nums leading-none text-ink">{progress?.found ?? 0}</p>
         </div>
 
         <div className="flex h-8 items-end gap-1" aria-hidden="true">
@@ -62,42 +67,13 @@ export function DiscoveryScan({ progress, fallback }: { progress: ScanProgress |
         <ul className="space-y-2">
           {BOARDS.map((board) => {
             const state = boards[board] || 'waiting';
-            const count = counts[board];
-            const active = state === 'reading' || state === 'opening' || state === 'check';
-            const label = state === 'failed'
-              ? 'Failed'
-              : phase === 'preparing'
-              ? 'Waiting'
-              : phase === 'scoring'
-                ? 'Done'
-                : state === 'check'
-                  ? 'Needs you'
-                  : state === 'opening'
-                    ? 'Opening'
-                    : state === 'reading'
-                      ? (count ? String(count) : 'Reading')
-                      : state === 'done'
-                        ? (count != null ? String(count) : 'Done')
-                        : 'Queued';
             return (
               <li key={board} className="flex items-center justify-between text-xs">
                 <span className="flex items-center gap-2 text-ink">
-                  <span
-                    className={
-                      state === 'failed'
-                        ? 'h-1.5 w-1.5 rounded-full bg-danger'
-                        : state === 'done' || phase === 'scoring'
-                        ? 'h-1.5 w-1.5 rounded-full bg-success'
-                        : state === 'check'
-                          ? 'h-1.5 w-1.5 rounded-full bg-warning'
-                          : active
-                            ? 'h-1.5 w-1.5 rounded-full bg-accent'
-                            : 'h-1.5 w-1.5 rounded-full bg-line'
-                    }
-                  />
+                  <Dot tone={boardTone(state, phase)} />
                   {board}
                 </span>
-                <span className="font-mono tabular-nums text-ink-faint">{label}</span>
+                <span className="font-mono tabular-nums text-ink-faint">{boardLabel(state, phase, counts[board])}</span>
               </li>
             );
           })}
@@ -106,6 +82,6 @@ export function DiscoveryScan({ progress, fallback }: { progress: ScanProgress |
           LinkedIn stays in the background. Indeed opens a window only when the site asks for a human check.
         </p>
       </div>
-    </div>
+    </Card>
   );
 }

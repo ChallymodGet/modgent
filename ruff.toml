@@ -1,0 +1,6 @@
+# Lint for real defects only (unused/undefined names, syntax errors), not style.
+target-version = "py312"
+extend-exclude = ["scripts", "frontend"]
+
+[lint]
+select = ["F", "E9"]

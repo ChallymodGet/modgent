@@ -9,8 +9,12 @@ function readTheme(): Theme {
   return document.documentElement.classList.contains('dark') ? 'dark' : 'light';
 }
 
+// Phone status bar colour, matched to --canvas behind the header.
+const STATUS_BAR = { light: '#f8fafc', dark: '#0a0a0f' } as const;
+
 function applyTheme(theme: Theme) {
   document.documentElement.classList.toggle('dark', theme === 'dark');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', STATUS_BAR[theme]);
   try {
     localStorage.setItem(STORAGE_KEY, theme);
   } catch {

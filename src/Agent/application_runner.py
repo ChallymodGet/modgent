@@ -17,8 +17,8 @@ from src.Agent.form_filler import (
     unanswered_required,
 )
 from src.Agent import session_registry
+from src.Agent.browser import open_browser
 from src.Agent.human_check import settle_human_check
-from src.api.config import settings
 from src.api.models import update_job_status, Job
 from sqlmodel import Session
 
@@ -389,17 +389,11 @@ async def apply_to_job(
 
     playwright = await async_playwright().start()
     try:
-        context = await playwright.chromium.launch_persistent_context(
-            user_data_dir=settings.browser_profile_path,
-            headless=False,
-            channel=settings.browser_channel,
-            args=["--disable-blink-features=AutomationControlled"],
-        )
+        context, page = await open_browser(playwright, headless=False)
     except Exception:
         await playwright.stop()
         raise
 
-    page = context.pages[0] if context.pages else await context.new_page()
     try:
         target_page = await open_application_form(context, page, job.url)
     except Exception:

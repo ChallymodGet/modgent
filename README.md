@@ -15,7 +15,7 @@ Applying widely wastes time, and most of it goes to roles that were never a fit.
 ## Design
 I designed the product and the UI myself, then built it with AI coding tools (Claude Code and Cursor).
 - **Design system:** tokens for colour, typography and a strict 8px spacing unit, in an "engineering-led monochrome" style inspired by Linear and Vercel.
-- **Component library (React):** atoms (Button, StatusBadge, Input, ConfidenceIndicator), molecules (JobCard, AgentLogEntry) and organisms (ApplicationStepper, DiffReviewModal).
+- **Component library (React):** primitives in `components/ui` (Button, IconButton, Input, Select, Card, SectionHeader, EmptyState, StatusBadge, ActionMenu), composites (JobTable/JobCard, TaskLog, DateFilter, DiffReviewModal), and one view per tab in `views/`.
 - **Information architecture:** four job-centred views:
   - **Command Center:** priority actions.
   - **The Hunt:** the master job board with filters.
@@ -31,18 +31,29 @@ I designed the product and the UI myself, then built it with AI coding tools (Cl
 Backend engine and UI are built. [One line on where wiring or API integration stands today.]
 
 ## Run it locally
-1. `pip install -r requirements.txt`
+1. `pip install -r requirements-dev.txt` (runtime deps plus pytest and ruff; use `requirements.txt` for runtime only)
 2. backend: `python -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000`
 3. `cd frontend`, then `npm install`, then `npm run dev`, and open [http://localhost:5173](http://localhost:5173)
 
 Use `python -m` for `uvicorn`, `pytest`, and `playwright`: on managed Windows machines the `.exe` launchers in `.venv\Scripts` can be blocked with “Access is denied”.
+
+The frontend calls the API on its own address, so you can also skip the dev server: run `npm run build` in `frontend/`, start uvicorn, and open [http://localhost:8000](http://localhost:8000). Rebuild after frontend changes, or port 8000 keeps serving the old build.
+
+### Use it on your phone
+> **Home Wi-Fi only.** The app has no login, so anyone on the same network can open it and see your CV, answers and jobs. Don't do this on office, café or other shared networks.
+
+1. Keep the backend on `--host 127.0.0.1` as above.
+2. In `frontend/`, run `npm run dev -- --host`. Allow it through Windows Firewall for **private** networks if asked.
+3. Open the **Network** address it prints (e.g. `http://192.168.1.20:5173`) on your phone. API calls go through the dev server to the backend on your PC.
+
+Applying still opens Edge on the PC; the phone is for scanning, reviewing jobs, answering questions and updating statuses.
 
 ### Setup details
 - **Prerequisites:** Python 3.11+, Node.js 20+, Microsoft Edge (`python -m playwright install msedge`), and [Ollama](https://ollama.com) running `llama3.2` (`ollama serve`) for cover letters and open-ended answers.
 - **First run:** open **The Lab**, upload your PDF CV, and set target roles, search location, minimum match score and recurring answers.
 - **Browser profiles:** discovery uses `browser_profile/search_session` and applying uses `browser_profile/app_session`. Close stray Edge windows if you see “browser session already in use”.
 - **Personal data stays local and gitignored:** `jobs.db`, `data/`, `browser_profile/`, `.env`.
-- **Tests:** `python -m pytest`.
+- **Tests:** `python -m pytest` and `python -m ruff check .` for the API; `npm run typecheck`, `npm test` and `npm run build` in `frontend/`. CI runs all of these on every push and pull request (`.github/workflows/ci.yml`).
 - **Contributing or using an AI assistant:** read [AGENTS.md](./AGENTS.md) for the product rules, apply state machine, API surface and safe-change checklist.
 
 ## What worked and what didn't

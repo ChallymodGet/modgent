@@ -1,0 +1,237 @@
+"""
+Real-browser tests: headless Chromium drives local fixture pages through the
+same form-filling and page-advancing code used on live applications. Only the
+AI draft (Ollama) is stubbed. Nothing here touches the network.
+"""
+import asyncio
+
+import pytest
+from sqlmodel import select
+
+from src.Agent import answer_generator
+from src.Agent.application_runner import advance_application
+from src.Agent.form_filler import (
+    apply_final_answers_to_page,
+    fill_known_fields,
+    harvest_user_filled_fields,
+    unanswered_required,
+)
+from src.api.models import ApplicationAnswer, Job, LearnedAnswer
+
+playwright_api = pytest.importorskip("playwright.async_api")
+
+pytestmark = pytest.mark.browser
+
+BASE = "https://apply.test"
+
+CONTACT = {
+    "name": "Ada Lovelace",
+    "email": "ada@example.com",
+    "phone": "+10000000000",
+    "linkedin_url": "",
+    "portfolio_url": "",
+    "location": "London",
+    "country": "United Kingdom",
+}
+RECURRING = {"sponsorship_required": "No", "years_experience": "5"}
+
+
+def page_html(body: str) -> str:
+    return f"<!doctype html><html><body><main><form onsubmit='return false'>{body}</form></main></body></html>"
+
+
+STEP_ONE = page_html("""
+  <div><label for="first_name">First name</label><input id="first_name" type="text"></div>
+  <div><label for="email">Email</label><input id="email" type="email"></div>
+  <div><label for="phone">Phone</label><input id="phone" type="tel"></div>
+  <div><label for="region">State / Province</label><input id="region" type="text"></div>
+  <div><label for="sponsor">Will you require visa sponsorship?</label>
+    <select id="sponsor"><option value="">Select...</option><option>Yes</option><option>No</option></select></div>
+  <div><label for="statement">Personal statement</label><textarea id="statement"></textarea></div>
+  <div><label for="ds">Describe your experience with design systems</label><input id="ds" type="text"></div>
+  <button type="button" onclick="location.href='/step-two'">Next</button>
+""")
+
+# Same as STEP_ONE minus the dropdown: a page where the agent picked a dropdown
+# value always pauses so the user can confirm it.
+WALK_STEP_ONE = STEP_ONE.replace(
+    '''  <div><label for="sponsor">Will you require visa sponsorship?</label>
+    <select id="sponsor"><option value="">Select...</option><option>Yes</option><option>No</option></select></div>
+''', "")
+
+FINAL_STEP = page_html("""
+  <div><label for="city">City</label><input id="city" type="text"></div>
+  <div><label for="years">How many years of experience do you have?</label><input id="years" type="text"></div>
+  <button type="submit" onclick="window.submitted = true">Submit application</button>
+""")
+
+REQUIRED_STEP = page_html("""
+  <div><label for="notice">What is your notice period?</label><input id="notice" type="text" required></div>
+  <div><label for="city">City</label><input id="city" type="text"></div>
+  <button type="submit" onclick="window.submitted = true">Submit application</button>
+""")
+
+
+def run_in_browser(pages: dict, scenario):
+    """Serves `pages` (path -> html) under BASE and runs `scenario(page)` in headless Chromium."""
+
+    async def main():
+        async with playwright_api.async_playwright() as p:
+            try:
+                browser = await p.chromium.launch()
+            except Exception as error:  # browsers not installed
+                pytest.skip(f"Chromium is not installed: {error}")
+            page = await browser.new_page()
+
+            async def serve(route):
+                path = route.request.url.removeprefix(BASE) or "/"
+                if path in pages:
+                    await route.fulfill(status=200, content_type="text/html", body=pages[path])
+                else:
+                    await route.fulfill(status=404, body="not found")
+
+            await page.route(f"{BASE}/**", serve)
+            await page.goto(f"{BASE}/")
+            try:
+                return await scenario(page)
+            finally:
+                await browser.close()
+
+    return asyncio.run(main())
+
+
+async def values(page, *ids):
+    return {i: await page.locator(f"#{i}").input_value() for i in ids}
+
+
+@pytest.fixture
+def no_ai(monkeypatch):
+    drafts = []
+
+    def fake_draft(question, job, summary):
+        drafts.append(question)
+        return "Drafted answer"
+
+    monkeypatch.setattr(answer_generator, "generate_application_answer", fake_draft)
+    return drafts
+
+
+@pytest.fixture
+def job(session):
+    row = Job(job_id="j1", title="Designer", company="Acme", location="Remote", url=f"{BASE}/",
+              description="Design things.", match_score=80, source="test")
+    session.add(row)
+    session.commit()
+    return row
+
+
+def test_fills_known_fields_and_leaves_the_rest_alone(session):
+    async def scenario(page):
+        await fill_known_fields(page, CONTACT, RECURRING, session=session)
+        return await values(page, "first_name", "email", "phone", "region", "sponsor", "statement", "ds")
+
+    filled = run_in_browser({"/": STEP_ONE}, scenario)
+
+    assert filled == {
+        "first_name": "Ada",
+        "email": "ada@example.com",
+        "phone": "+10000000000",
+        "region": "London",
+        "sponsor": "No",
+        "statement": "",  # not a location field
+        "ds": "",  # open-ended, not years of experience
+    }
+
+
+def test_optional_protected_fields_are_left_blank(session, job, no_ai):
+    html = page_html("""
+      <div><label for="gender">Gender</label>
+        <select id="gender"><option value="">Select...</option><option>Female</option><option>Male</option></select></div>
+      <div><label for="city">City</label><input id="city" type="text"></div>
+      <button type="submit" onclick="window.submitted = true">Submit application</button>
+    """)
+
+    async def scenario(page):
+        outcome = await advance_application(page, job, "summary", CONTACT, RECURRING, "", session)
+        return outcome, await page.locator("#gender").input_value(), await page.evaluate("window.submitted === true")
+
+    outcome, gender, submitted = run_in_browser({"/": html}, scenario)
+
+    assert (outcome, gender, submitted) == ("review", "", False)
+
+
+def test_required_blank_is_reported(session):
+    async def scenario(page):
+        return await unanswered_required(page)
+
+    blockers = run_in_browser({"/": REQUIRED_STEP}, scenario)
+
+    assert [b["question"] for b in blockers] == ["What is your notice period?"]
+
+
+def test_reviewed_answers_are_typed_into_the_matching_textarea():
+    html = page_html('<div><label for="why">Why do you want to work here?</label><textarea id="why"></textarea></div>')
+
+    async def scenario(page):
+        result = await apply_final_answers_to_page(page, [("Why do you want to work here?", "The mission.")])
+        return result, await page.locator("#why").input_value()
+
+    result, typed = run_in_browser({"/": html}, scenario)
+
+    assert typed == "The mission."
+    assert "Why do you want to work here?" in result["applied"]
+
+
+def test_answers_the_user_typed_are_learned(session):
+    html = page_html('<div><label for="notice">What is your notice period?</label><input id="notice" type="text"></div>'
+                     '<div><label for="email">Email</label><input id="email" type="email" value="ada@example.com"></div>')
+
+    async def scenario(page):
+        await page.fill("#notice", "Two weeks")
+        return await harvest_user_filled_fields(page, CONTACT, RECURRING, session)
+
+    assert run_in_browser({"/": html}, scenario) == 1
+    learned = session.exec(select(LearnedAnswer)).all()
+    # The key is the field's whole identifier text; lookups later match by containment.
+    assert len(learned) == 1
+    assert "what is your notice period?" in learned[0].question_key
+    assert learned[0].answer == "Two weeks"
+
+
+def test_walks_to_the_final_page_and_stops_before_submit(session, job, no_ai):
+    async def scenario(page):
+        outcome = await advance_application(page, job, "summary", CONTACT, RECURRING, "", session)
+        return outcome, page.url, await page.evaluate("window.submitted === true"), await values(page, "city", "years")
+
+    outcome, url, submitted, final_values = run_in_browser({"/": WALK_STEP_ONE, "/step-two": FINAL_STEP}, scenario)
+
+    assert outcome == "review"
+    assert url == f"{BASE}/step-two"
+    assert submitted is False, "the agent must never click Submit"
+    assert final_values == {"city": "London", "years": "5"}
+    assert no_ai == ["personal statement"]  # the AI gets the clean question, not repeated clues
+    session.expire_all()
+    assert session.get(Job, "j1").status == "Pending Review"
+
+
+def test_pauses_to_confirm_a_dropdown_the_agent_picked(session, job, no_ai):
+    async def scenario(page):
+        return await advance_application(page, job, "summary", CONTACT, RECURRING, "", session)
+
+    assert run_in_browser({"/": STEP_ONE}, scenario) == "needs_you"
+    row = session.exec(select(ApplicationAnswer).where(ApplicationAnswer.job_id == "j1")).one()
+    assert (row.question, row.draft_answer, row.kind) == ("Will you require visa sponsorship?", "No", "select")
+
+
+def test_pauses_for_a_required_blank_without_submitting(session, job, no_ai):
+    async def scenario(page):
+        outcome = await advance_application(page, job, "summary", CONTACT, RECURRING, "", session)
+        return outcome, await page.evaluate("window.submitted === true")
+
+    outcome, submitted = run_in_browser({"/": REQUIRED_STEP}, scenario)
+
+    assert (outcome, submitted) == ("needs_you", False)
+    questions = session.exec(select(ApplicationAnswer.question).where(ApplicationAnswer.job_id == "j1")).all()
+    assert questions == ["What is your notice period?"]
+    session.expire_all()
+    assert session.get(Job, "j1").status == "Needs you"

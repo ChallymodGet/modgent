@@ -5,6 +5,7 @@ from typing import List, Dict, Optional
 from urllib.parse import quote_plus
 from src.Agent.human_check import page_needs_human_check, settle_human_check
 from src.api.config import settings
+from src.Agent.browser import open_browser
 
 def extract_job_id(url: Optional[str]) -> Optional[str]:
     if url is None:
@@ -41,27 +42,6 @@ async def close_login_popup(page):
             await page.wait_for_timeout(500)
     except Exception:
         pass
-
-async def open_browser(playwright, *, headless=True, user_data_dir=None, offscreen=False):
-    """
-    Persistent Edge context. Discovery passes the signed-out search profile.
-    Applying to a job uses the saved login profile in a visible window.
-    """
-    args = ["--disable-blink-features=AutomationControlled"]
-    if offscreen:
-        args += ["--window-position=-2400,-2400", "--window-size=1280,900"]
-    kwargs = dict(
-        user_data_dir=user_data_dir or settings.browser_profile_path,
-        headless=headless,
-        channel=settings.browser_channel,
-        args=args,
-    )
-    if not headless:
-        kwargs["ignore_default_args"] = ["--enable-automation"]
-    context = await playwright.chromium.launch_persistent_context(**kwargs)
-    page = context.pages[0] if context.pages else await context.new_page()
-    return context, page
-
 
 async def _signal(on_progress, *, count=None, message=None, phase=None):
     if on_progress is not None:

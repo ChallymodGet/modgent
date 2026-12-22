@@ -18,8 +18,11 @@ This is the user’s **personal** job tool. **Never implement auto-submit.** The
   `ollama serve` — model name in code: `llama3.2` (`src/Agent/ai_generator.py`)
 - **Playwright browsers (once):**  
   `python -m playwright install msedge`
-- **Tests:**  
-  `python -m pytest` — unit tests for pure helpers (scoring, dedupe, form-field matching) in `tests/`; no browser or network needed.
+- **Tests (backend):**  
+  `python -m pytest` — helpers (scoring, dedupe, form-field matching) and API routes in `tests/`; browser automation is stubbed, no network needed. Lint: `python -m ruff check .`. Dev deps: `pip install -r requirements-dev.txt`.
+- **Tests (frontend):**  
+  `cd frontend && npm run typecheck && npm test` — Vitest + Testing Library, tests sit beside the code as `*.test.ts(x)`. On Windows, run from a shell whose path starts with `C:` (a lower-case `c:` makes Vitest load twice and every suite fails).
+- **CI:** `.github/workflows/ci.yml` runs both on every push to `main` and every pull request.
 
 Restart uvicorn after Python file changes (project is often run without `--reload`).
 
@@ -47,6 +50,7 @@ src/api/
 
 src/Agent/
   scraper.py              # Job board discovery
+  browser.py              # open_browser: the one persistent-Edge launcher
   application_runner.py   # Open apply URL, advance steps, never Submit
   form_filler.py          # DOM/iframe fill, blockers, cover letter, dropdowns
   session_registry.py     # Live Playwright session per job_id
@@ -56,9 +60,14 @@ src/Agent/
   human_check.py          # Cloudflare checkbox helper
 
 frontend/src/
-  pages/MainLayout.tsx    # Command Center, Hunt, Lab, Ledger
-  hooks/useAgent.ts
-  components/ui/DiffReviewModal.tsx
+  pages/MainLayout.tsx    # Shell: wires hooks to views, notice bar, task reactions
+  views/                  # One per tab: Dashboard, Jobs, Profile, Ledger
+  components/ui/          # Primitives: Button/IconButton, Input/Select, Surface (Card, SectionHeader, EmptyState…), ActionMenu, DiffReviewModal
+  components/jobs/        # JobTable, JobCard
+  components/layout/      # Sidebar, BottomNav, TABS config
+  hooks/                  # useAgent (jobs, profile, automation, review), useDateSelection, useTheme
+  utils/                  # api, jobs (status actions/grouping), tasks, review, dates
+  types.ts                # API shapes shared by every component
 
 jobs.db                 # Local SQLite (gitignored)
 browser_profile/        # Edge user data (gitignored)

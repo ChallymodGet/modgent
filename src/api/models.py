@@ -177,22 +177,11 @@ class AnswerUpdate(BaseModel):
 
 
 def profile_to_out(profile: Profile) -> ProfileOut:
-    return ProfileOut(
-        name=profile.name,
-        email=profile.email,
-        phone=profile.phone,
-        linkedin_url=profile.linkedin_url,
-        portfolio_url=profile.portfolio_url,
-        location=profile.location,
-        country=profile.country,
-        job_search_location=profile.job_search_location,
-        target_roles=profile.target_roles,
-        min_match_score=profile.min_match_score,
-        recurring_answers=profile.recurring_answers(),
-        cv_filename=profile.cv_filename,
-        cv_uploaded_at=profile.cv_uploaded_at,
-        has_cv=profile.has_cv(),
-    )
+    return ProfileOut.model_validate({
+        **profile.model_dump(),
+        "recurring_answers": profile.recurring_answers(),
+        "has_cv": profile.has_cv(),
+    })
 
 
 # --- Database Operations ---
@@ -320,13 +309,9 @@ def update_job_status(job_id: str, status: str):
     return None
 
 
-def get_all_jobs() -> List[Job]:
-    with Session(engine) as session:
-        return session.exec(select(Job).order_by(Job.match_score.desc())).all()
-
-
-def get_jobs_by_status(status: str) -> List[Job]:
-    with Session(engine) as session:
-        return session.exec(
-            select(Job).where(Job.status == status).order_by(Job.match_score.desc())
-        ).all()
+def query_jobs(session: Session, status: Optional[str] = None) -> List[Job]:
+    """Jobs, best match first, optionally limited to one status."""
+    query = select(Job).order_by(Job.match_score.desc())
+    if status:
+        query = query.where(Job.status == status)
+    return session.exec(query).all()

@@ -1,0 +1,42 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { apiRequest, apiUpload, errorMessage } from './api';
+
+function mockFetch(ok: boolean, body: unknown) {
+  const fetchMock = vi.fn().mockResolvedValue({ ok, json: () => Promise.resolve(body) });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('apiRequest', () => {
+  it('sends JSON and query params to the same origin', async () => {
+    const fetchMock = mockFetch(true, { ok: 1 });
+    await expect(apiRequest('PATCH', '/jobs/1', { params: { status: 'Applied' }, body: { a: 1 } })).resolves.toEqual({ ok: 1 });
+    expect(fetchMock).toHaveBeenCalledWith('/jobs/1?status=Applied', expect.objectContaining({ method: 'PATCH', body: '{"a":1}' }));
+  });
+
+  it("throws the API's detail message on failure", async () => {
+    mockFetch(false, { detail: 'Job not found' });
+    await expect(apiRequest('GET', '/jobs/x')).rejects.toThrow('Job not found');
+  });
+});
+
+describe('apiUpload', () => {
+  it('posts the file as form data', async () => {
+    const fetchMock = mockFetch(true, {});
+    await apiUpload('/profile/cv', new File(['x'], 'cv.pdf'));
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init.body).toBeInstanceOf(FormData);
+  });
+
+  it('falls back to a generic message', async () => {
+    mockFetch(false, {});
+    await expect(apiUpload('/profile/cv', new File(['x'], 'cv.pdf'))).rejects.toThrow('Upload failed');
+  });
+});
+
+it('errorMessage reads Error objects and falls back otherwise', () => {
+  expect(errorMessage(new Error('boom'))).toBe('boom');
+  expect(errorMessage('nope', 'fallback')).toBe('fallback');
+});

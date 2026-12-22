@@ -1,44 +1,40 @@
-const API_BASE_URL = 'http://127.0.0.1:8000';
+// Same origin as the page, so it works from any device that can open the app.
+// In dev, Vite forwards these paths to the API (vite.config.ts); in a build,
+// FastAPI serves the page and the API together (src/api/main.py).
 
-export async function apiRequest(method: string, endpoint: string, options: any = {}) {
-  const { body, params, ...rest } = options;
+interface RequestOptions {
+  body?: unknown;
+  params?: Record<string, string>;
+}
 
-  let url = `${API_BASE_URL}${endpoint}`;
-  if (params) {
-    const query = new URLSearchParams(params).toString();
-    url += `?${query}`;
-  }
-
-  const response = await fetch(url, {
-    method,
-    headers: {
-      'Content-Type': 'application/json',
-      ...rest.headers,
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-
+async function send<T>(url: string, init: RequestInit, fallbackError: string): Promise<T> {
+  const response = await fetch(url, init);
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({}));
-    throw new Error(errorData.detail || 'API Request failed');
+    throw new Error(errorData.detail || fallbackError);
   }
-
   return response.json();
 }
 
-export async function apiUpload(endpoint: string, file: File) {
+export function apiRequest<T = any>(method: string, endpoint: string, { body, params }: RequestOptions = {}): Promise<T> {
+  const query = params ? `?${new URLSearchParams(params)}` : '';
+  return send<T>(
+    `${endpoint}${query}`,
+    {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    },
+    'API Request failed'
+  );
+}
+
+export function apiUpload<T = any>(endpoint: string, file: File): Promise<T> {
   const formData = new FormData();
   formData.append('file', file);
+  return send<T>(endpoint, { method: 'POST', body: formData }, 'Upload failed');
+}
 
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-    method: 'POST',
-    body: formData,
-  });
-
-  if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
-    throw new Error(errorData.detail || 'Upload failed');
-  }
-
-  return response.json();
+export function errorMessage(err: unknown, fallback = 'Something went wrong.') {
+  return err instanceof Error && err.message ? err.message : fallback;
 }

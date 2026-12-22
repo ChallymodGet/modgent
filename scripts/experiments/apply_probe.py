@@ -2,7 +2,7 @@ import os
 import sys
 
 # Add the project root to the Python path to support package imports
-project_root = os.path.dirname(os.path.abspath(__file__))
+project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
@@ -10,14 +10,15 @@ from sqlmodel import Session
 
 from src.Agent.parse_cv import build_candidate_summary
 from src.Agent.read_cv import extract_cv_text
-from src.api.models import engine, get_or_create_profile, get_all_jobs
+from src.api.models import engine, get_or_create_profile, query_jobs
 
 
 def test_application():
     print("--- AI Job Agent: Form-Filler Test Run ---")
 
     # 1. Get the highest scoring job from the database
-    jobs = get_all_jobs()
+    with Session(engine) as db:
+        jobs = query_jobs(db)
     if not jobs:
         print("No jobs found in database. Please run discovery first.")
         return

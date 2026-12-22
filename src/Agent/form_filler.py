@@ -58,7 +58,23 @@ async def get_field_identifier(page, input_element):
     except Exception:
         pass
 
-    return " ".join(identifiers).lower()
+    return _merge_identifiers(identifiers)
+
+
+def _merge_identifiers(identifiers: List[str]) -> str:
+    """
+    Joins the clues about a field, dropping repeats and any clue already inside
+    a longer one, so the id "statement" plus the label "Personal statement"
+    reads "personal statement" instead of "statement personal statement ...".
+    No word is lost: anything dropped is still present in a kept clue.
+    """
+    parts = []
+    for text in identifiers:
+        cleaned = " ".join(str(text).split()).lower()
+        if cleaned and cleaned not in parts:
+            parts.append(cleaned)
+    kept = [part for part in parts if not any(part != other and part in other for other in parts)]
+    return " ".join(kept)
 
 
 def _has_word(text: str, *words: str) -> bool:
@@ -118,10 +134,8 @@ def match_field_to_value(field_text: str, contact: Dict) -> Optional[str]:
     if _has_word(field_text, "country"):
         return contact.get("country")
 
-    if "location" in field_text or "city" in field_text:
-        return contact.get("location")
-
-    if "state" in field_text or "province" in field_text or "region" in field_text:
+    # Whole words: "relocation" contains "location", "statement" contains "state".
+    if _has_word(field_text, "location", "city", "state", "province", "region"):
         return contact.get("location")
 
     return None
@@ -260,6 +274,9 @@ def desired_field_value(field_text: str, contact: Dict, recurring_answers: Optio
     return find_learned_answer(field_text, learned)
 
 
+_YEARS_OF_EXPERIENCE = re.compile(r"\byears?\b.*\bexp|\bexp\w*\b.*\byears?\b|\bhow many years\b")
+
+
 def match_recurring_question(field_text: str, recurring_answers: Dict) -> Optional[str]:
     """
     Matches field text to pre-filled logistics answers.
@@ -279,7 +296,8 @@ def match_recurring_question(field_text: str, recurring_answers: Dict) -> Option
     if "relocate" in field_text or "relocation" in field_text:
         return recurring_answers.get("willing_to_relocate")
 
-    if "experience" in field_text or "years of exp" in field_text or "years experience" in field_text:
+    # Only a question about a number of years. "Describe your experience with X" is open-ended.
+    if _YEARS_OF_EXPERIENCE.search(field_text):
         return recurring_answers.get("years_experience")
 
     if "salary" in field_text or "compensation" in field_text or "expected salary" in field_text:
@@ -1262,9 +1280,8 @@ def _is_reviewed(session: Session, job_id: str, question: str) -> bool:
 
 
 def store_blockers(session: Session, job_id: str, blockers: List[Dict]) -> None:
-    kept = []
-    for blocker in blockers:
-        row = upsert_application_question(
+    rows = [
+        upsert_application_question(
             session,
             job_id,
             blocker["question"],
@@ -1272,7 +1289,12 @@ def store_blockers(session: Session, job_id: str, blockers: List[Dict]) -> None:
             choices=blocker.get("choices"),
             kind=blocker.get("kind"),
         )
-        kept.append(row.answer_id)
+        for blocker in blockers
+    ]
+    # New rows have no answer_id until flushed. Reading ids before this made
+    # every new question look stale, so it was deleted right after being saved.
+    session.flush()
+    kept = {row.answer_id for row in rows}
     stale = session.exec(select(ApplicationAnswer).where(ApplicationAnswer.job_id == job_id)).all()
     for row in stale:
         if row.is_reviewed or row.answer_id in kept:

@@ -83,9 +83,10 @@ Database bootstrap: `init_db()` on startup; `_migrate_add_missing_columns()` add
 
 ## Frontend integration
 
-- `frontend/src/hooks/useAgent.ts` — discovery, apply, continue, review submit, task polling.
+- `frontend/src/hooks/useAgent.ts` — discovery, apply, continue, review submit, task polling (one `startTask` path).
+- `frontend/src/utils/jobs.ts` — which buttons a job row shows per status (`actionsForStatus`); never a Submit action.
 - `frontend/src/components/ui/DiffReviewModal.tsx` — draft panel, chips vs `<select>`, cover letter first.
-- `frontend/src/utils/api.ts` — `API_BASE_URL = http://127.0.0.1:8000`.
+- `frontend/src/utils/api.ts` — `API_BASE_URL = ''` (same origin). In dev, `vite.config.ts` proxies `/jobs`, `/profile`, `/automation`, `/learned-answers` to `127.0.0.1:8000`; add new API prefixes there. When `frontend/dist` exists, FastAPI serves the built app at `/` (mounted last in `main.py`).
 
 ## Discovery pipeline
 
@@ -93,7 +94,8 @@ Database bootstrap: `init_db()` on startup; `_migrate_add_missing_columns()` add
 
 ## Tests and legacy
 
-- **`tests/`** — Unit tests for pure helpers only (`pipeline`, `job_scorer`, `form_filler` matching). Playwright/apply flows are not covered. `xfail(strict=True)` tests mark known bugs.
+- **`tests/`** — Unit tests for pure helpers (`pipeline`, `job_scorer`, `form_filler` matching) plus API route tests (`test_api_routes.py`) and `tests/browser/` (headless Chromium driving local fixture forms through `fill_known_fields` / `advance_application`, asserting Submit is never clicked). Live job-board sites are not covered. `xfail(strict=True)` tests mark known bugs.
+- **`frontend/src/**/*.test.ts(x)`** — Vitest + Testing Library for utils, hooks and key components. CI: `.github/workflows/ci.yml`.
 - **`scripts/lessons/`** — Tutorial scripts; ignore for product behavior.
 - **`scripts/experiments/`** — Manual Playwright experiments (open a real browser on run); not CI. Run from repo root with `python -m scripts.experiments.<name>` so `src` imports resolve.
 - **`CLAUDE.md`** previously referenced `src/Agent/main.py` and `database.py` — those paths are **obsolete**; use `src/api/models.py` and the API.

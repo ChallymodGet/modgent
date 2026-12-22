@@ -85,6 +85,38 @@
   ::selection {
     background: color-mix(in srgb, var(--accent) 28%, transparent);
   }
+
+  /* Phone polish. The app scrolls inside its own panes, so the page itself
+     should never rubber-band or pull-to-refresh. */
+  html {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    overscroll-behavior: none;
+  }
+
+  body {
+    overscroll-behavior: none;
+  }
+
+  /* Taps fire immediately, and long-press doesn't select a control's label. */
+  button,
+  a,
+  [role='button'],
+  label:has(> input[type='file']) {
+    touch-action: manipulation;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+
+/* iOS zooms into any field under 16px and never zooms back out. Unlayered so
+   it beats the text-sm / text-xs utilities on inputs. */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
 }
 
 @keyframes scan-sweep {

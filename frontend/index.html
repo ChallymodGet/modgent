@@ -3,7 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/Logos/Icon%20mark.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <!-- Status bar colour. Matches the header (--canvas); useTheme updates it on toggle. -->
+    <meta name="theme-color" content="#f8fafc" />
     <title>ModGent</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -12,6 +14,7 @@
       try {
         if (localStorage.getItem('jobagent-theme') === 'dark') {
           document.documentElement.classList.add('dark');
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0a0a0f');
         }
       } catch (e) {}
     </script>

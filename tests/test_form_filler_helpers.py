@@ -71,9 +71,18 @@ def test_last_name_needs_two_name_parts():
     assert match_field_to_value("last name", {"name": "Ada"}) is None
 
 
-@pytest.mark.xfail(strict=True, reason="'state' substring matches 'statement' and fills the location")
-def test_personal_statement_is_not_a_location_field():
-    assert match_field_to_value("personal statement", CONTACT) is None
+@pytest.mark.parametrize("field", ["personal statement", "are you willing to consider relocation"])
+def test_words_containing_location_words_are_not_location_fields(field):
+    assert match_field_to_value(field, CONTACT) is None
+
+
+@pytest.mark.parametrize("field", ["state", "state / province", "current location", "region"])
+def test_location_fields(field):
+    assert match_field_to_value(field, CONTACT) == "London"
+
+
+def test_relocation_question_gets_the_relocation_answer():
+    assert desired_field_value("are you willing to consider relocation", CONTACT, RECURRING, {}) == "Open"
 
 
 @pytest.mark.parametrize(
@@ -92,9 +101,20 @@ def test_match_recurring_question(field, expected):
     assert match_recurring_question(field, RECURRING) == expected
 
 
-@pytest.mark.xfail(strict=True, reason="any question containing 'experience' gets years_experience")
-def test_open_ended_experience_question_is_not_years_of_experience():
-    assert match_recurring_question("describe your experience with design systems", RECURRING) is None
+@pytest.mark.parametrize(
+    "field",
+    ["describe your experience with design systems", "tell us about a relevant experience", "experience"],
+)
+def test_open_ended_experience_question_is_not_years_of_experience(field):
+    assert match_recurring_question(field, RECURRING) is None
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["how many years of professional experience do you have", "experience (years)", "years' experience", "total years exp"],
+)
+def test_years_of_experience_questions(field):
+    assert match_recurring_question(field, RECURRING) == "5"
 
 
 def test_question_key_normalises_case_and_spacing():
@@ -156,3 +176,10 @@ def test_safe_upload_name():
     assert _safe_upload_name("../../etc/passwd", "cv_123.pdf") == "passwd"
     assert _safe_upload_name("", "data/cv/cv_123.pdf") == "cv_123.pdf"
     assert _safe_upload_name("bad<>name.pdf", "x.pdf") == "bad name.pdf"
+
+
+def test_merge_identifiers_drops_repeats_without_losing_words():
+    from src.Agent.form_filler import _merge_identifiers
+
+    assert _merge_identifiers(["statement", "Personal statement", "Personal  statement", ""]) == "personal statement"
+    assert _merge_identifiers(["first_name", "First name"]) == "first_name first name"

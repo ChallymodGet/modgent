@@ -1,12 +1,14 @@
 import asyncio
 import json
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 
 from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from sqlmodel import Session, select
 
 from src.Agent import session_registry
@@ -36,12 +38,25 @@ from src.api.models import (
     engine,
     get_or_create_profile,
     get_session,
+    init_db,
+    mark_interrupted_tasks,
     profile_to_out,
+    query_jobs,
     save_job,
     update_job_status,
 )
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    # Background tasks die with the server. Without this, a run that was in
+    # progress at shutdown would show as running in the Ledger forever.
+    mark_interrupted_tasks()
+    yield
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="AI Job Agent API",
     description="Backend API for discovering and applying to jobs using AI automation",
     version="1.0.0",
@@ -57,17 +72,63 @@ app.add_middleware(
 )
 
 
-@app.on_event("startup")
-async def on_startup():
-    from src.api.models import init_db, mark_interrupted_tasks
-
-    init_db()
-    # Background tasks die with the server. Without this, a run that was in
-    # progress at shutdown would show as running in the Ledger forever.
-    mark_interrupted_tasks()
+# --- Shared helpers ---
 
 
-# --- Utility Background Tasks ---
+def _update_task(session: Session, task: Optional[Task], **fields) -> None:
+    """Writes fields onto a task row (if it still exists) and commits."""
+    if not task:
+        return
+    for key, value in fields.items():
+        setattr(task, key, value)
+    task.updated_at = datetime.now(timezone.utc)
+    session.add(task)
+    session.commit()
+
+
+def _job_or_404(session: Session, job_id: str) -> Job:
+    job = session.get(Job, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
+
+
+def _start_task(session: Session, background_tasks: BackgroundTasks, task_type: str, runner, *args, job_id: Optional[str] = None) -> dict:
+    task_id = str(uuid.uuid4())
+    session.add(Task(task_id=task_id, task_type=task_type, status="pending", job_id=job_id))
+    session.commit()
+    background_tasks.add_task(runner, task_id, *args)
+    return {"task_id": task_id, "status": "started"}
+
+
+def _contact_from_profile(profile) -> dict:
+    return {
+        "name": profile.name,
+        "email": profile.email,
+        "phone": profile.phone,
+        "linkedin_url": profile.linkedin_url,
+        "portfolio_url": profile.portfolio_url,
+        "location": profile.location,
+        "country": profile.country,
+    }
+
+
+async def _live_page(job_id: str):
+    """The job's open application page, or None. Also reports whether the user had closed it."""
+    reopened = await session_registry.drop_if_closed(job_id)
+    live = await session_registry.get_session(job_id)
+    return (live["page"] if live is not None else None), reopened
+
+
+async def _harvest(page, session: Session) -> int:
+    """Remembers answers the user typed straight into the live form."""
+    profile = get_or_create_profile(session)
+    return await harvest_user_filled_fields(
+        page, _contact_from_profile(profile), profile.recurring_answers(), session
+    )
+
+
+# --- Background tasks ---
 
 
 async def run_discovery_task(task_id: str):
@@ -79,23 +140,14 @@ async def run_discovery_task(task_id: str):
     """
     with Session(engine) as session:
         task = session.get(Task, task_id)
-        if task:
-            task.status = "running"
-            session.add(task)
-            session.commit()
+        _update_task(session, task, status="running")
 
         try:
             latest: dict = {}
 
             async def publish(event: dict):
                 latest.update(event)
-                if not task:
-                    return
-                task.progress = json.dumps(event)
-                task.result = event.get("message")
-                task.updated_at = datetime.now(timezone.utc)
-                session.add(task)
-                session.commit()
+                _update_task(session, task, progress=json.dumps(event), result=event.get("message"))
 
             profile = get_or_create_profile(session)
             if not profile.has_cv():
@@ -153,21 +205,17 @@ async def run_discovery_task(task_id: str):
                 if save_job(job_data, job_data["score"]):
                     count += 1
 
-            if task:
-                task.status = "completed"
-                task.result = (
+            _update_task(
+                session, task,
+                status="completed",
+                result=(
                     f"Scraped {len(jobs)} postings, {len(deduped_jobs)} unique after dedup, "
                     f"{len(qualifying_jobs)} met the {profile.min_match_score}% match threshold, "
                     f"saved {count} new job(s)."
-                )
-                session.add(task)
-                session.commit()
+                ),
+            )
         except Exception as e:
-            if task:
-                task.status = "failed"
-                task.result = str(e)
-                session.add(task)
-                session.commit()
+            _update_task(session, task, status="failed", result=str(e))
 
 
 _OUTCOMES = {
@@ -198,14 +246,12 @@ def _public_error(exc: Exception) -> str:
 
 
 def _finish_apply_task(session: Session, task: Optional[Task], outcome: str, reopened: bool = False) -> None:
-    if not task:
-        return
-    task.status = "completed"
-    task.progress = json.dumps({"phase": outcome, "reopened": reopened})
-    task.result = (_REOPENED_NOTE if reopened else "") + _OUTCOMES.get(outcome, _OUTCOMES["stopped"])
-    task.updated_at = datetime.now(timezone.utc)
-    session.add(task)
-    session.commit()
+    _update_task(
+        session, task,
+        status="completed",
+        progress=json.dumps({"phase": outcome, "reopened": reopened}),
+        result=(_REOPENED_NOTE if reopened else "") + _OUTCOMES.get(outcome, _OUTCOMES["stopped"]),
+    )
 
 
 async def _load_candidate(session: Session):
@@ -217,121 +263,67 @@ async def _load_candidate(session: Session):
     return summary, _contact_from_profile(profile), profile.recurring_answers(), profile.cv_path, profile.cv_filename, cv_text
 
 
-async def run_application_task(task_id: str, job_id: str):
+async def run_application_task(task_id: str, job_id: str, resume: bool = False):
     """
-    Background task that runs the application automation for a specific
-    job, using the candidate's real CV summary and Profile details instead
-    of a hardcoded placeholder summary.
+    Opens (or, with resume, keeps filling) the job's application using the
+    candidate's real CV and Profile. Resuming first remembers anything the
+    user typed into the open form themselves. Never clicks Submit.
     """
     with Session(engine) as session:
         task = session.get(Task, task_id)
-        if task:
-            task.status = "running"
-            task.job_id = job_id
-            session.add(task)
-            session.commit()
+        _update_task(
+            session, task,
+            status="running",
+            job_id=job_id,
+            result="Waiting for the application page to finish loading.",
+            progress=json.dumps({"phase": "loading"}),
+        )
 
         try:
-            if task:
-                task.result = "Waiting for the application page to finish loading."
-                task.progress = json.dumps({"phase": "loading"})
-                session.add(task)
-                session.commit()
-            summary, contact, recurring, cv_path, cv_name, cv_text = await _load_candidate(session)
             job = session.get(Job, job_id)
             if not job:
                 raise RuntimeError("Job not found")
+            summary, contact, recurring, cv_path, cv_name, cv_text = await _load_candidate(session)
+            page, reopened = await _live_page(job_id)
 
-            reopened = await session_registry.drop_if_closed(job_id)
-            live = await session_registry.get_session(job_id)
-            if live is not None:
-                outcome = await advance_application(
-                    live["page"], job, summary, contact, recurring, cv_path, session,
-                    replay=True, cv_name=cv_name, cv_text=cv_text,
+            if page is None:
+                outcome = await apply_to_job(
+                    job_id, summary, contact, recurring, cv_path, session,
+                    cv_name=cv_name, cv_text=cv_text,
                 )
             else:
-                outcome = await apply_to_job(
-                    job_id, summary, contact, recurring, cv_path, session,
-                    cv_name=cv_name, cv_text=cv_text,
+                if resume:
+                    await harvest_user_filled_fields(page, contact, recurring, session)
+                outcome = await advance_application(
+                    page, job, summary, contact, recurring, cv_path, session,
+                    replay=True, cv_name=cv_name, cv_text=cv_text,
                 )
-
             _finish_apply_task(session, task, outcome or "stopped", reopened)
         except Exception as e:
-            if task:
-                task.status = "failed"
-                task.result = _public_error(e)
-                task.updated_at = datetime.now(timezone.utc)
-                session.add(task)
-                session.commit()
-
-
-async def continue_application_task(task_id: str, job_id: str):
-    """Keeps filling the application that is already open, after the user answers or moves ahead."""
-    with Session(engine) as session:
-        task = session.get(Task, task_id)
-        if task:
-            task.status = "running"
-            task.job_id = job_id
-            session.add(task)
-            session.commit()
-
-        try:
-            if task:
-                task.result = "Waiting for the application page to finish loading."
-                task.progress = json.dumps({"phase": "loading"})
-                session.add(task)
-                session.commit()
-            job = session.get(Job, job_id)
-            if not job:
-                raise RuntimeError("Job not found")
-            reopened = await session_registry.drop_if_closed(job_id)
-            live = await session_registry.get_session(job_id)
-            summary, contact, recurring, cv_path, cv_name, cv_text = await _load_candidate(session)
-            if live is None:
-                outcome = await apply_to_job(
-                    job_id, summary, contact, recurring, cv_path, session,
-                    cv_name=cv_name, cv_text=cv_text,
-                )
-                _finish_apply_task(session, task, outcome or "stopped", reopened)
-                return
-            await harvest_user_filled_fields(live["page"], contact, recurring, session)
-            outcome = await advance_application(
-                live["page"], job, summary, contact, recurring, cv_path, session,
-                replay=True, cv_name=cv_name, cv_text=cv_text,
-            )
-            _finish_apply_task(session, task, outcome or "stopped")
-        except Exception as e:
-            if task:
-                task.status = "failed"
-                task.result = _public_error(e)
-                task.updated_at = datetime.now(timezone.utc)
-                session.add(task)
-                session.commit()
+            _update_task(session, task, status="failed", result=_public_error(e))
 
 
 # --- Endpoints ---
 
 
-@app.get("/")
-async def root():
-    return {"message": "AI Job Agent API is running", "docs": "/docs"}
+FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+
+if not FRONTEND_DIST.is_dir():
+    # Without a frontend build, "/" just confirms the API is up. With one, the
+    # built app is served at "/" instead (mounted at the end of this file).
+    @app.get("/")
+    async def root():
+        return {"message": "AI Job Agent API is running", "docs": "/docs"}
 
 
 @app.get("/jobs", response_model=List[Job])
 async def list_jobs(status: Optional[str] = None, session: Session = Depends(get_session)):
-    if status:
-        return session.exec(
-            select(Job).where(Job.status == status).order_by(Job.match_score.desc())
-        ).all()
-    return session.exec(select(Job).order_by(Job.match_score.desc())).all()
+    return query_jobs(session, status)
 
 
 @app.get("/jobs/{job_id}", response_model=Job)
 async def get_job(job_id: str, session: Session = Depends(get_session)):
-    job = session.get(Job, job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-    return job
+    return _job_or_404(session, job_id)
 
 
 @app.patch("/jobs/{job_id}")
@@ -348,16 +340,9 @@ async def update_job_status_api(job_id: str, status: str, session: Session = Dep
     # Once the human has actually applied (or abandoned the job), there's no
     # reason to keep its browser session open any longer.
     if status == "Applied":
-        await session_registry.drop_if_closed(job_id)
-        live_session = await session_registry.get_session(job_id)
-        if live_session is not None:
-            profile = get_or_create_profile(session)
-            await harvest_user_filled_fields(
-                live_session["page"],
-                _contact_from_profile(profile),
-                profile.recurring_answers(),
-                session,
-            )
+        page, _ = await _live_page(job_id)
+        if page is not None:
+            await _harvest(page, session)
 
     if status in ("Applied", "Ghosted"):
         await session_registry.close_session(job_id)
@@ -371,18 +356,6 @@ def _learned_note(count: int) -> str:
     if count > 1:
         return f" Saved {count} answers for the next time these questions appear."
     return ""
-
-
-def _contact_from_profile(profile) -> dict:
-    return {
-        "name": profile.name,
-        "email": profile.email,
-        "phone": profile.phone,
-        "linkedin_url": profile.linkedin_url,
-        "portfolio_url": profile.portfolio_url,
-        "location": profile.location,
-        "country": profile.country,
-    }
 
 
 # --- Profile (personal details, recurring answers, CV) ---
@@ -446,15 +419,8 @@ async def upload_cv(file: UploadFile = File(...), session: Session = Depends(get
 
 
 @app.post("/automation/discovery")
-async def trigger_discovery(background_tasks: BackgroundTasks):
-    task_id = str(uuid.uuid4())
-    with Session(engine) as session:
-        task = Task(task_id=task_id, task_type="discovery", status="pending")
-        session.add(task)
-        session.commit()
-
-    background_tasks.add_task(run_discovery_task, task_id)
-    return {"task_id": task_id, "status": "started"}
+async def trigger_discovery(background_tasks: BackgroundTasks, session: Session = Depends(get_session)):
+    return _start_task(session, background_tasks, "discovery", run_discovery_task)
 
 
 @app.get("/automation/tasks", response_model=List[Task])
@@ -474,24 +440,13 @@ async def get_task_status(task_id: str, session: Session = Depends(get_session))
 
 @app.post("/automation/apply/{job_id}")
 async def trigger_apply(job_id: str, background_tasks: BackgroundTasks, session: Session = Depends(get_session)):
-    job = session.get(Job, job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-
-    profile = get_or_create_profile(session)
-    if not profile.has_cv():
+    _job_or_404(session, job_id)
+    if not get_or_create_profile(session).has_cv():
         raise HTTPException(
             status_code=400,
             detail="Upload a CV in the Profile tab before applying to jobs.",
         )
-
-    task_id = str(uuid.uuid4())
-    task = Task(task_id=task_id, task_type="apply", status="pending", job_id=job_id)
-    session.add(task)
-    session.commit()
-
-    background_tasks.add_task(run_application_task, task_id, job_id)
-    return {"task_id": task_id, "status": "started"}
+    return _start_task(session, background_tasks, "apply", run_application_task, job_id, job_id=job_id)
 
 
 @app.post("/automation/apply/{job_id}/continue")
@@ -500,16 +455,8 @@ async def continue_apply(job_id: str, background_tasks: BackgroundTasks, session
     Scans the open application again. Use this after answering required
     fields, or after moving to the next page yourself.
     """
-    job = session.get(Job, job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-
-    task_id = str(uuid.uuid4())
-    task = Task(task_id=task_id, task_type="apply", status="pending", job_id=job_id)
-    session.add(task)
-    session.commit()
-    background_tasks.add_task(continue_application_task, task_id, job_id)
-    return {"task_id": task_id, "status": "started"}
+    _job_or_404(session, job_id)
+    return _start_task(session, background_tasks, "apply", run_application_task, job_id, True, job_id=job_id)
 
 
 @app.get("/automation/apply/{job_id}/questions")
@@ -550,9 +497,7 @@ async def submit_answers(job_id: str, answers: List[AnswerUpdate], session: Sess
     actually look at the form and click Submit, then mark it Applied via
     PATCH /jobs/{job_id}.
     """
-    job = session.get(Job, job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
+    _job_or_404(session, job_id)
 
     finalized: List[tuple] = []
     learned_count = 0
@@ -577,18 +522,8 @@ async def submit_answers(job_id: str, answers: List[AnswerUpdate], session: Sess
 
     session.commit()
 
-    await session_registry.drop_if_closed(job_id)
-    live_session = await session_registry.get_session(job_id)
-    if live_session is not None:
-        profile = get_or_create_profile(session)
-        learned_count += await harvest_user_filled_fields(
-            live_session["page"],
-            _contact_from_profile(profile),
-            profile.recurring_answers(),
-            session,
-        )
-
-    if live_session is None:
+    page, _ = await _live_page(job_id)
+    if page is None:
         update_job_status(job_id, "Ready to Submit")
         return {
             "status": (
@@ -601,7 +536,8 @@ async def submit_answers(job_id: str, answers: List[AnswerUpdate], session: Sess
             "learned": learned_count,
         }
 
-    result = await apply_final_answers_to_page(live_session["page"], finalized)
+    learned_count += await _harvest(page, session)
+    result = await apply_final_answers_to_page(page, finalized)
     return {
         "status": (
             "Answers saved. The agent is filling the next page."
@@ -621,3 +557,11 @@ async def close_apply_session(job_id: str):
     """
     closed = await session_registry.close_session(job_id)
     return {"status": "closed" if closed else "no active session for this job"}
+
+
+# --- Frontend ---
+
+# Must stay last: a mount at "/" catches every path, so it has to come after
+# the API routes. Build it with `npm run build` in frontend/.
+if FRONTEND_DIST.is_dir():
+    app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")

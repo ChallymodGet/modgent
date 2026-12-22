@@ -94,7 +94,7 @@ Database bootstrap: `init_db()` on startup; `_migrate_add_missing_columns()` add
 
 ## Tests and legacy
 
-- **`tests/`** — Unit tests for pure helpers (`pipeline`, `job_scorer`, `form_filler` matching) plus API route tests (`test_api_routes.py`) with the browser stubbed. Real Playwright flows are not covered. `xfail(strict=True)` tests mark known bugs.
+- **`tests/`** — Unit tests for pure helpers (`pipeline`, `job_scorer`, `form_filler` matching) plus API route tests (`test_api_routes.py`) and `tests/browser/` (headless Chromium driving local fixture forms through `fill_known_fields` / `advance_application`, asserting Submit is never clicked). Live job-board sites are not covered. `xfail(strict=True)` tests mark known bugs.
 - **`frontend/src/**/*.test.ts(x)`** — Vitest + Testing Library for utils, hooks and key components. CI: `.github/workflows/ci.yml`.
 - **`scripts/lessons/`** — Tutorial scripts; ignore for product behavior.
 - **`scripts/experiments/`** — Manual Playwright experiments (open a real browser on run); not CI. Run from repo root with `python -m scripts.experiments.<name>` so `src` imports resolve.

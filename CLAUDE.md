@@ -19,7 +19,7 @@ This is the user’s **personal** job tool. **Never implement auto-submit.** The
 - **Playwright browsers (once):**  
   `python -m playwright install msedge`
 - **Tests (backend):**  
-  `python -m pytest` — helpers (scoring, dedupe, form-field matching) and API routes in `tests/`; browser automation is stubbed, no network needed. Lint: `python -m ruff check .`. Dev deps: `pip install -r requirements-dev.txt`.
+  `python -m pytest` — helpers (scoring, dedupe, form-field matching), API routes, and `tests/browser/` (headless Chromium filling local fixture pages; asserts Submit is never clicked; needs `python -m playwright install chromium`). No network needed; only the AI draft is stubbed. Lint: `python -m ruff check .`. Dev deps: `pip install -r requirements-dev.txt`.
 - **Tests (frontend):**  
   `cd frontend && npm run typecheck && npm test` — Vitest + Testing Library, tests sit beside the code as `*.test.ts(x)`. On Windows, run from a shell whose path starts with `C:` (a lower-case `c:` makes Vitest load twice and every suite fails).
 - **CI:** `.github/workflows/ci.yml` runs both on every push to `main` and every pull request.

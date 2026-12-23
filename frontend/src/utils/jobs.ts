@@ -13,7 +13,7 @@ export const NEXT_STEPS: Record<string, string[]> = {
 /** Display order of status groups: what needs the user first. */
 export const STATUS_ORDER = ['Needs you', 'Pending Review', 'Ready to Submit', 'Not Reviewed', 'Interviewing', 'Offer', 'Applied', 'Ghosted'];
 
-export type JobActionKind = 'continue' | 'apply' | 'status';
+export type JobActionKind = 'continue' | 'apply' | 'status' | 'draft';
 
 export interface JobAction {
   label: string;
@@ -24,26 +24,31 @@ export interface JobAction {
 }
 
 const MARK_APPLIED: JobAction = { label: 'Mark applied', kind: 'status', status: 'Applied', variant: 'secondary' };
+const DRAFT: JobAction = { label: 'Draft with AI', kind: 'draft', variant: 'secondary' };
 
 /**
  * The buttons a job row offers, most important first. Without automation
  * (hosted mode) the user applies on the site themselves, so the only
- * pre-application action is marking it applied.
+ * pre-application action is marking it applied. With drafting on, jobs not yet
+ * applied to also offer an AI draft (a cover letter or answers).
  */
-export function actionsForStatus(status: string, { automation = true } = {}): JobAction[] {
-  if (!automation && (WAITING_ON_YOU.has(status) || status === 'Not Reviewed')) {
-    return [{ ...MARK_APPLIED, variant: 'primary' }];
+export function actionsForStatus(status: string, { automation = true, drafts = false } = {}): JobAction[] {
+  const beforeApplying = WAITING_ON_YOU.has(status) || status === 'Not Reviewed';
+  const draft = drafts && beforeApplying ? [DRAFT] : [];
+  if (!automation && beforeApplying) {
+    return [{ ...MARK_APPLIED, variant: 'primary' }, ...draft];
   }
   if (WAITING_ON_YOU.has(status)) {
     return [
       { label: 'Continue', kind: 'continue', variant: 'primary' },
       { label: 'Apply', kind: 'apply', variant: 'secondary' },
       MARK_APPLIED,
+      ...draft,
     ];
   }
   const steps = NEXT_STEPS[status];
   if (steps) return steps.map((next) => ({ label: next, kind: 'status', status: next, variant: 'secondary' }));
-  if (status === 'Not Reviewed') return [{ label: 'Apply', kind: 'apply', variant: 'primary' }];
+  if (status === 'Not Reviewed') return [{ label: 'Apply', kind: 'apply', variant: 'primary' }, ...draft];
   return [];
 }
 

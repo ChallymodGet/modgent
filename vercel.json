@@ -22,6 +22,7 @@
     { "source": "/companies(.*)", "destination": { "service": "api" } },
     { "source": "/discovery/(.*)", "destination": { "service": "api" } },
     { "source": "/extension/(.*)", "destination": { "service": "api" } },
+    { "source": "/drafts/(.*)", "destination": { "service": "api" } },
     { "source": "/(.*)", "destination": { "service": "frontend" } }
   ]
 }

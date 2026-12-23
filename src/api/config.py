@@ -80,6 +80,22 @@ class Settings(BaseSettings):
         ),
     )
 
+    # --- AI drafts (hosted mode) ---
+    # Local mode drafts with Ollama on the user's machine and costs nothing.
+    # Hosted drafts go through Vercel AI Gateway and are capped twice: a monthly
+    # dollar budget for the whole site (0 turns hosted drafting off), and a
+    # number of drafts per user per day.
+    ai_monthly_budget_usd: float = 0.0
+    ai_daily_drafts_per_user: int = 10
+    # A model ID from https://ai-gateway.vercel.sh/v1/models, and its prices in
+    # US dollars per million tokens. Update the prices when you change the model.
+    ai_model: str = "anthropic/claude-haiku-5.5"
+    ai_input_usd_per_mtok: float = 0.10
+    ai_output_usd_per_mtok: float = 0.50
+    ai_gateway_url: str = "https://ai-gateway.vercel.sh/v1/chat/completions"
+    # Optional. Without it, a Vercel deployment authenticates with its OIDC token.
+    ai_gateway_api_key: str = ""
+
     @property
     def automation_enabled(self) -> bool:
         return self.app_mode == "local"

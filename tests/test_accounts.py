@@ -113,6 +113,7 @@ def test_hosted_app_never_loads_browser_automation(tmp_path):
         "paths = set(app.openapi()['paths']); "
         "assert '/automation/discovery' not in paths and '/jobs' in paths, paths; "
         "assert '/companies' in paths and '/discovery/scan' in paths, paths; "
+        "assert '/extension/fill-data' in paths and '/drafts/status' in paths, paths; "
         "assert not any(m.startswith('playwright') for m in sys.modules), 'playwright imported'; "
         "print('ok')"
     )
@@ -175,9 +176,10 @@ def hosted(monkeypatch, signing_key, session, tmp_path):
             yield path
 
     store = MemoryStore()
-    from src.api import extension as extension_routes
+    from src.api import drafts as draft_routes, extension as extension_routes
 
     monkeypatch.setattr(extension_routes, "cv_store", lambda: store)
+    monkeypatch.setattr(draft_routes, "cv_store", lambda: store)
     monkeypatch.setattr(core, "cv_store", lambda: store)
     monkeypatch.setattr(storage, "cv_store", lambda: store)
     import src.api.models as models
@@ -186,12 +188,13 @@ def hosted(monkeypatch, signing_key, session, tmp_path):
     # Hosted mode has the core and API-discovery routes, never the automation ones.
     from fastapi import FastAPI
 
-    from src.api import discovery, extension
+    from src.api import discovery, drafts, extension
 
     hosted_app = FastAPI()
     hosted_app.include_router(core.router)
     hosted_app.include_router(discovery.router)
     hosted_app.include_router(extension.router)
+    hosted_app.include_router(drafts.router)
     with TestClient(hosted_app) as client:
         client.store = store
         yield client
@@ -436,3 +439,33 @@ def test_extension_can_fetch_the_cv(hosted, signing_key):
     response = hosted.get("/extension/cv", headers=key)
     assert response.status_code == 200 and response.content == PDF
     assert response.headers["content-type"] == "application/pdf"
+
+
+# --- AI drafts ---
+
+
+def test_hosted_drafts_are_off_until_a_budget_is_set(hosted, signing_key, session):
+    a = as_user(signing_key, "user_a")
+    status = hosted.get("/drafts/status", headers=a).json()
+    assert status["enabled"] is False and status["provider"] == "gateway" and "switched off" in status["reason"]
+    assert hosted.get("/drafts/status").status_code == 401
+
+
+def test_hosted_drafts_only_for_your_own_jobs(hosted, signing_key, session, monkeypatch):
+    from src.api import drafts
+
+    monkeypatch.setattr(settings, "ai_monthly_budget_usd", 5.0)
+    monkeypatch.setattr(settings, "ai_gateway_api_key", "test-key")
+    monkeypatch.setattr(drafts, "call_gateway", lambda *args: ("Drafted.", 100, 50))
+    monkeypatch.setattr(drafts, "_cv_text", lambda session, user: "A CV.")
+    session.add(Job(job_id="b-1", user_id="user_b", title="Designer", company="Acme", location="Remote",
+                    url="https://example.com", description="", match_score=80, source="Job APIs", status="Not Reviewed"))
+    session.commit()
+
+    a, b = as_user(signing_key, "user_a"), as_user(signing_key, "user_b")
+    assert hosted.post("/drafts/answer", headers=a, json={"job_id": "b-1", "question": "Why us?"}).status_code == 404
+    reply = hosted.post("/drafts/answer", headers=b, json={"job_id": "b-1", "question": "Why us?"}).json()
+    assert reply["text"] == "Drafted." and reply["status"]["used_today"] == 1 and reply["status"]["daily_limit"] == 10
+    # The extension key is not a session, so it can't spend the AI budget.
+    key = {"Authorization": f"Bearer {hosted.post('/extension/token', headers=b).json()['token']}"}
+    assert hosted.post("/drafts/answer", headers=key, json={"job_id": "b-1", "question": "Why us?"}).status_code == 401

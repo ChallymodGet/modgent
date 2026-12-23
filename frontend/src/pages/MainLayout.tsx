@@ -1,12 +1,13 @@
 import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { Search } from 'lucide-react';
-import { useJobs, useAutomation, useApplicationReview } from '../hooks/useAgent';
+import { useJobs, useAutomation, useApplicationReview, useDrafts } from '../hooks/useAgent';
 import { useTheme } from '../hooks/useTheme';
 import { apiRequest, errorMessage } from '../utils/api';
 import { isFinished, isRunningDiscovery, parseProgress } from '../utils/tasks';
 import type { AppConfig, JobActions } from '../types';
 import { Button } from '../components/ui/Button';
 import { DiffReviewModal } from '../components/ui/DiffReviewModal';
+import { DraftDialog } from '../components/DraftDialog';
 import { SCAN_FALLBACK } from '../components/ui/DiscoveryScan';
 import { SweepBar } from '../components/ui/Surface';
 import { ThemeSwitch, ThemeToggle } from '../components/ThemeControls';
@@ -24,6 +25,8 @@ export default function MainLayout({ config, account }: { config: AppConfig; acc
   const { jobs, isLoading: jobsLoading, refresh } = useJobs();
   const { tasks, activeTaskId, apiScanning, runApiScan, triggerDiscovery, triggerApply, triggerContinue } = useAutomation();
   const review = useApplicationReview();
+  const drafts = useDrafts();
+  const draftJob = drafts.jobId ? jobs.find((job) => job.job_id === drafts.jobId) : undefined;
 
   /** Runs an action; any error becomes the notice bar. */
   const withNotice =
@@ -50,6 +53,8 @@ export default function MainLayout({ config, account }: { config: AppConfig; acc
       await apiRequest('PATCH', `/jobs/${jobId}`, { params: { status } });
       await refresh();
     }),
+    // Offered only when the server says drafting is on (hosted: a budget is set).
+    ...(drafts.status?.enabled && { draft: drafts.open }),
   };
   const handleReviewSubmit = withNotice(async (finalAnswers: Record<string, string>) => {
     const saved = await review.submitReview(finalAnswers);
@@ -157,6 +162,7 @@ export default function MainLayout({ config, account }: { config: AppConfig; acc
         <BottomNav active={activeTab} onChange={setActiveTab} working={!!activeTaskId} />
       </main>
 
+      {draftJob && drafts.status && <DraftDialog job={draftJob} status={drafts.status} onStatus={drafts.setStatus} onClose={drafts.close} />}
       <DiffReviewModal isOpen={review.isOpen} onClose={review.closeReview} onSubmit={handleReviewSubmit} items={review.items} />
     </div>
   );

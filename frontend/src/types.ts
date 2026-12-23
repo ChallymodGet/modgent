@@ -79,6 +79,23 @@ export interface JobActions {
   apply?: (jobId: string) => void;
   continue?: (jobId: string) => void;
   setStatus: (jobId: string, status: string) => void;
+  /** Opens the AI draft window. Absent when drafting is off. */
+  draft?: (jobId: string) => void;
+}
+
+/** GET /drafts/status. Local drafts use Ollama and have no daily limit. */
+export interface DraftStatus {
+  enabled: boolean;
+  provider: 'ollama' | 'gateway';
+  reason: string | null;
+  used_today: number;
+  daily_limit: number | null;
+}
+
+/** POST /drafts/cover-letter and /drafts/answer. */
+export interface DraftReply {
+  text: string;
+  status: DraftStatus;
 }
 
 /** GET /config: known before sign-in. */

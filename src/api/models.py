@@ -135,6 +135,25 @@ class WatchedCompany(SQLModel, table=True):
     added_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
+class AiUsage(SQLModel, table=True):
+    """
+    One hosted AI draft. A row is written before the model is called, priced at
+    the most the call could cost, so concurrent drafts can't overshoot the caps.
+    The real cost replaces it when the answer comes back; a failed call removes it.
+    """
+
+    __tablename__ = "ai_usage"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: str = owner_field()
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), index=True)
+    kind: str = ""  # "cover_letter" or "answer"
+    model: str = ""
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float = 0.0
+
+
 class ExtensionToken(SQLModel, table=True):
     """
     The browser extension's key. Only its SHA-256 is stored; the key itself is

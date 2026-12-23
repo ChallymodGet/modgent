@@ -22,7 +22,10 @@ Answer:"""
     return prompt
 
 
-def generate_application_answer(question, job, candidate_summary):
+ANSWER_MAX_TOKENS = 200
+
+
+def generate_application_answer(question, job, candidate_summary, generate=generate_answer):
     """
     Generates a draft answer for an open-ended application question, using
     the job's context and the candidate's actual background. This is a
@@ -37,7 +40,7 @@ def generate_application_answer(question, job, candidate_summary):
         candidate_summary=candidate_summary
     )
 
-    answer = generate_answer(prompt, max_tokens=200)
+    answer = generate(prompt, ANSWER_MAX_TOKENS)
 
     return answer
 

@@ -49,6 +49,14 @@ describe('actionsForStatus without automation (hosted)', () => {
   it('keeps the follow-up statuses after applying', () => {
     expect(actionsForStatus('Applied', { automation: false }).map((a) => a.status)).toEqual(['Interviewing', 'Ghosted']);
   });
+
+  it('offers an AI draft only before applying, and only when drafting is on', () => {
+    expect(actionsForStatus('Not Reviewed', { automation: false, drafts: true }).map((a) => a.label)).toEqual(['Mark applied', 'Draft with AI']);
+    expect(actionsForStatus('Needs you', { drafts: true }).map((a) => a.label)).toEqual(['Continue', 'Apply', 'Mark applied', 'Draft with AI']);
+    expect(actionsForStatus('Not Reviewed', { drafts: true }).map((a) => a.label)).toEqual(['Apply', 'Draft with AI']);
+    expect(actionsForStatus('Applied', { drafts: true }).some((a) => a.kind === 'draft')).toBe(false);
+    expect(actionsForStatus('Not Reviewed', { automation: false }).some((a) => a.kind === 'draft')).toBe(false);
+  });
 });
 
 describe('groupJobsByStatus', () => {

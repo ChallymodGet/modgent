@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { apiRequest, apiUpload, errorMessage } from '../utils/api';
 import { isFinished } from '../utils/tasks';
 import { finalAnswersPayload, toReviewItems, type ApiAnswer } from '../utils/review';
-import type { Job, JobSources, Profile, ReviewItem, Task, WatchedCompany } from '../types';
+import type { DraftStatus, Job, JobSources, Profile, ReviewItem, Task, WatchedCompany } from '../types';
 
 /** GETs one endpoint on mount; `refresh` re-fetches it. */
 function useResource<T>(endpoint: string, initial: T) {
@@ -69,6 +69,16 @@ export function useCompanies() {
   };
 
   return { companies, sources, isLoading, error, addCompany, removeCompany };
+}
+
+/**
+ * Whether AI drafting is available, and which job's draft window is open.
+ * Drafting is off (no action shown) until the status says it's enabled.
+ */
+export function useDrafts() {
+  const { data: status, setData: setStatus } = useResource<DraftStatus | null>('/drafts/status', null);
+  const [jobId, setJobId] = useState<string | null>(null);
+  return { status, setStatus, jobId, open: setJobId, close: () => setJobId(null) };
 }
 
 const POLL_MS = 1500;

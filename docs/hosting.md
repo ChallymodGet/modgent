@@ -59,6 +59,22 @@ The server never opens a browser. Each user installs the extension in `extension
 
 Details: [extension/README.md](../extension/README.md).
 
+## AI drafts (hosted): off until you set a budget
+
+**Draft with AI** on a job drafts a cover letter, or an answer to a question typed in from the application, using only facts from the user's CV. The user edits it, copies it and pastes it into the form. Local mode drafts with Ollama for free. Hosted mode uses Vercel AI Gateway (`src/api/drafts.py`) and has two caps:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AI_MONTHLY_BUDGET_USD` | `0` | The most the whole site spends on drafts per calendar month (UTC). **`0` turns hosted drafting off**: the action isn't shown. |
+| `AI_DAILY_DRAFTS_PER_USER` | `10` | Drafts per user per day (UTC), so one user can't use up everyone's budget. |
+| `AI_MODEL` | `anthropic/claude-haiku-5.5` | Any ID from `https://ai-gateway.vercel.sh/v1/models`. |
+| `AI_INPUT_USD_PER_MTOK`, `AI_OUTPUT_USD_PER_MTOK` | `0.10`, `0.50` | That model's prices per million tokens, from the same list. **Update them when you change the model.** |
+| `AI_GATEWAY_API_KEY` | unset | Optional. Without it, the deployment authenticates with its own OIDC token. |
+
+Every draft is recorded in `ai_usage` before the model is called, priced at the most it could cost. Drafts running at the same time therefore can't push spending past the cap, and a failed call isn't counted. At the default model, a cover letter costs well under a tenth of a cent.
+
+**To turn drafting on:** `vercel env add AI_MONTHLY_BUDGET_USD production --value 5`, then redeploy. As a second, hard stop that doesn't depend on this code, set the same limit on the gateway itself: `vercel ai-gateway budgets set --help` shows the flags. Spend per user shows in AI Gateway Logs.
+
 ## Not done yet
 
 - **Clerk production instance.** The connected Clerk instance is a development one (`pk_test_…`). Its sign-in works, but it shows a development banner and has low limits. A production instance needs a domain you own: add it in the Clerk dashboard, then update `AUTH_ISSUER`, `AUTH_JWKS_URL` and the publishable key.

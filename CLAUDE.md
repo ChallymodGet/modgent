@@ -54,6 +54,7 @@ src/api/
   discovery.py  # Watched companies + job-board API scans (both modes, user-scoped)
   scheduled.py  # Daily scan for every ready user (Vercel Schedules)
   extension.py  # Browser-extension keys (mgx_, hashed) + fill-data/cv/learned-answers
+  drafts.py     # On-demand AI drafts: Ollama locally; AI Gateway hosted, capped (monthly $ + per-user daily)
   auth.py       # current_user: "local", or a verified JWT's sub in hosted mode
   storage.py    # CV storage: local folder or private Vercel Blob
   models.py     # SQLModel tables (user_id on each), add-only migrate(), save_job

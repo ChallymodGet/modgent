@@ -1490,16 +1490,15 @@ def _letter_is_dump(text: str) -> bool:
     return False
 
 
-def draft_cover_letter(job, cv_text: str) -> str:
-    """A plain letter. Only facts from the CV, and only where they meet this job."""
-    from src.Agent.ai_generator import generate_answer
-    from src.Agent.parse_cv import build_candidate_summary
+COVER_LETTER_MAX_TOKENS = 500
 
+
+def cover_letter_prompt(job, cv_text: str) -> str:
     cv = _cv_for_letter(cv_text)
     description = " ".join((getattr(job, "description", "") or "").split())[:4000]
     title = getattr(job, "title", "") or "this role"
     company = getattr(job, "company", "") or "the company"
-    prompt = f"""Write a cover letter for the {title} role at {company}.
+    return f"""Write a cover letter for the {title} role at {company}.
 
 Use only facts that appear in the CV below, and only the ones that relate to the job description. Do not invent employers, dates, tools, or results. Do not include an email, phone number, or link. Do not copy the CV as a list or a header.
 
@@ -1512,7 +1511,22 @@ CV:
 {cv}
 
 Letter:"""
-    drafted = generate_answer(prompt, max_tokens=500)
+
+
+def draft_cover_letter(job, cv_text: str, generate=None) -> str:
+    """
+    A plain letter. Only facts from the CV, and only where they meet this job.
+    `generate(prompt, max_tokens)` defaults to local Ollama; hosted mode passes
+    the capped AI Gateway call. A failed or unusable draft falls back to a
+    short letter built from the CV summary.
+    """
+    from src.Agent.parse_cv import build_candidate_summary
+
+    if generate is None:
+        from src.Agent.ai_generator import generate_answer as generate
+    title = getattr(job, "title", "") or "this role"
+    company = getattr(job, "company", "") or "the company"
+    drafted = generate(cover_letter_prompt(job, cv_text), COVER_LETTER_MAX_TOKENS)
     if drafted and not _letter_is_dump(drafted):
         return drafted.strip()
     summary = " ".join(build_candidate_summary(cv_text).split())

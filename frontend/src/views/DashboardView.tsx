@@ -32,7 +32,7 @@ export function DashboardView({ jobs, tasks, isLoading, actions, scan }: Dashboa
     <div className="mx-auto grid max-w-6xl items-start gap-6 min-[1180px]:grid-cols-[minmax(0,1.7fr)_minmax(240px,0.85fr)]">
       <section className="min-w-0">
         <SectionHeader title="Priority queue" description="Highest matches, waiting on you." action={<DateFilter selection={jobDates} />} />
-        <JobTable jobs={visibleJobs} total={jobs.length} whenNone="No jobs yet. Upload a CV in the lab, then start discovery." actions={actions} />
+        <JobTable jobs={visibleJobs} total={jobs.length} whenNone="No jobs yet. In Profile, upload your CV and add companies to watch, then scan for jobs." actions={actions} />
       </section>
 
       <section className="min-w-0">

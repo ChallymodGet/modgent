@@ -4,7 +4,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from src.api import core
+from src.api import core, discovery
 from src.api.config import settings
 from src.api.models import init_db, mark_interrupted_tasks
 
@@ -35,6 +35,7 @@ app = FastAPI(
 # website can read this API from a visitor's browser.
 
 app.include_router(core.router)
+app.include_router(discovery.router)
 if settings.automation_enabled:
     from src.api import automation
 

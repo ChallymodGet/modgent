@@ -1,7 +1,8 @@
 import type { TaskProgress } from '../../utils/tasks';
 import { Card, Dot, SweepBar, type DotTone } from './Surface';
 
-const BOARDS = ['LinkedIn', 'Indeed', 'Wellfound'] as const;
+// "Job APIs" is the watched company boards and public feeds (src/api/discovery.py).
+const BOARDS = ['LinkedIn', 'Indeed', 'Wellfound', 'Job APIs'] as const;
 
 export const SCAN_FALLBACK = 'Searching in the background';
 

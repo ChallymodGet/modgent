@@ -111,6 +111,7 @@ def test_hosted_app_never_loads_browser_automation(tmp_path):
         "import sys; from src.api.main import app; "
         "paths = set(app.openapi()['paths']); "
         "assert '/automation/discovery' not in paths and '/jobs' in paths, paths; "
+        "assert '/companies' in paths and '/discovery/scan' in paths, paths; "
         "assert not any(m.startswith('playwright') for m in sys.modules), 'playwright imported'; "
         "print('ok')"
     )
@@ -172,11 +173,14 @@ def hosted(monkeypatch, signing_key, session, tmp_path):
     import src.api.models as models
     monkeypatch.setattr(models, "cv_store", lambda: store)
 
-    # Only the core routes exist in hosted mode.
+    # Hosted mode has the core and API-discovery routes, never the automation ones.
     from fastapi import FastAPI
+
+    from src.api import discovery
 
     hosted_app = FastAPI()
     hosted_app.include_router(core.router)
+    hosted_app.include_router(discovery.router)
     with TestClient(hosted_app) as client:
         client.store = store
         yield client
@@ -336,3 +340,19 @@ def test_blob_cv_store_keeps_files_private_and_under_the_user(monkeypatch):
 def test_local_user_profile_is_still_seeded_from_settings(session, monkeypatch):
     monkeypatch.setattr(settings, "name", "Ada From Env")
     assert get_or_create_profile(session).name == "Ada From Env"
+
+
+def test_users_only_see_and_remove_their_own_companies(hosted, signing_key, monkeypatch):
+    from src.Agent import job_sources
+
+    monkeypatch.setattr(job_sources, "fetch_board", lambda provider, slug, roles: [])
+    a, b = as_user(signing_key, "user_a"), as_user(signing_key, "user_b")
+
+    added = hosted.post("/companies", json={"url": "https://jobs.lever.co/acme"}, headers=a)
+    assert added.status_code == 201
+    # user_b can follow the same company separately, and sees only their own list.
+    assert hosted.post("/companies", json={"url": "https://jobs.lever.co/acme"}, headers=b).status_code == 201
+    assert len(hosted.get("/companies", headers=a).json()) == 1
+    assert hosted.delete(f"/companies/{added.json()['id']}", headers=b).status_code == 404
+    assert hosted.get("/companies").status_code == 401
+    assert hosted.post("/discovery/scan").status_code == 401

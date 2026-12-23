@@ -7,6 +7,7 @@ import type { LearnedAnswer, Profile } from '../types';
 import { Button, buttonClasses } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { FormCard, LoadingState, SectionHeader } from '../components/ui/Surface';
+import { CompaniesCard } from '../components/CompaniesCard';
 
 type InputAttrs = Omit<React.ComponentProps<typeof Input>, 'value' | 'onChange' | 'label'>;
 interface FieldSpec<K extends string> extends InputAttrs {
@@ -131,6 +132,8 @@ export function ProfileView() {
       <FormCard title="Search">
         <FieldGrid fields={SEARCH_FIELDS} values={form} onChange={setField} />
       </FormCard>
+
+      <CompaniesCard />
 
       <FormCard title="Answers that repeat">
         <FieldGrid fields={RECURRING_FIELDS} values={form.recurring_answers} onChange={setRecurring} />

@@ -29,6 +29,8 @@ async function send<T>(url: string, init: RequestInit, fallbackError: string): P
     const errorData = await response.json().catch(() => ({}));
     throw new Error(errorData.detail || fallbackError);
   }
+  // 204 No Content (a delete) has no body to parse.
+  if (response.status === 204) return undefined as T;
   return response.json();
 }
 

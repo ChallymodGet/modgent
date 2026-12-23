@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { apiRequest, apiUpload, errorMessage } from '../utils/api';
 import { isFinished } from '../utils/tasks';
 import { finalAnswersPayload, toReviewItems, type ApiAnswer } from '../utils/review';
-import type { Job, Profile, ReviewItem, Task } from '../types';
+import type { Job, JobSources, Profile, ReviewItem, Task, WatchedCompany } from '../types';
 
 /** GETs one endpoint on mount; `refresh` re-fetches it. */
 function useResource<T>(endpoint: string, initial: T) {
@@ -50,6 +50,25 @@ export function useProfile() {
   };
 
   return { profile, isLoading, error, refresh, updateProfile, uploadCv };
+}
+
+/** The company boards the user follows, and what a scan reads. */
+export function useCompanies() {
+  const { data: companies, setData: setCompanies, isLoading, error } = useResource<WatchedCompany[]>('/companies', []);
+  const { data: sources } = useResource<JobSources | null>('/discovery/sources', null);
+
+  const addCompany = async (url: string) => {
+    const added = await apiRequest<WatchedCompany>('POST', '/companies', { body: { url } });
+    setCompanies((current) => [...current, added].sort((a, b) => a.name.localeCompare(b.name)));
+    return added;
+  };
+
+  const removeCompany = async (id: number) => {
+    await apiRequest('DELETE', `/companies/${id}`);
+    setCompanies((current) => current.filter((company) => company.id !== id));
+  };
+
+  return { companies, sources, isLoading, error, addCompany, removeCompany };
 }
 
 const POLL_MS = 1500;
@@ -102,9 +121,24 @@ export function useAutomation() {
     return task_id;
   };
 
+  // Job-board API scans finish within the request, so there's nothing to poll.
+  const [apiScanning, setApiScanning] = useState(false);
+  const runApiScan = async () => {
+    setApiScanning(true);
+    try {
+      const task = await apiRequest<Task>('POST', '/discovery/scan');
+      setTasks((prev) => ({ ...prev, [task.task_id]: task }));
+      return task;
+    } finally {
+      setApiScanning(false);
+    }
+  };
+
   return {
     tasks,
     activeTaskId,
+    apiScanning,
+    runApiScan,
     triggerDiscovery: () => startTask('/automation/discovery', { track: true }),
     // The candidate summary is derived server-side from the uploaded CV.
     triggerApply: (jobId: string) => startTask(`/automation/apply/${jobId}`),

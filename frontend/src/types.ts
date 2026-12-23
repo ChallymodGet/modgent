@@ -88,3 +88,27 @@ export interface AppConfig {
   automation: boolean;
   auth: { publishable_key: string } | null;
 }
+
+/** A company careers board the user follows (POST /companies). */
+export interface WatchedCompany {
+  id: number;
+  provider: string;
+  provider_label: string;
+  slug: string;
+  name: string;
+  added_at: string;
+  /** Set only on the answer to adding it: jobs open on the board right now. */
+  open_jobs?: number | null;
+}
+
+export interface SourceInfo {
+  key: string;
+  label: string;
+  example?: string;
+}
+
+/** GET /discovery/sources: what a scan can read. */
+export interface JobSources {
+  boards: SourceInfo[];
+  feeds: SourceInfo[];
+}

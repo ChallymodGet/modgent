@@ -37,6 +37,17 @@ The same setup from the CLI, after `vercel link`: `vercel integration add neon -
 
 The frontend reads the Clerk publishable key from `/config`, so it needs no build-time variables. Signed-out visitors see Clerk's sign-in card, and every API call sends the session token.
 
+## Finding jobs (hosted)
+
+Hosted users can't use the Edge discovery, so jobs come from public job-board APIs (`src/Agent/job_sources.py`):
+
+- **Companies to watch** (Profile tab): paste a careers-page link on Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Recruitee, Pinpoint, Personio, Rippling, Breezy or Workday. The board is read once before it's saved, so a bad link is refused. Up to 50 per user.
+- **Job feeds**: every scan also searches Remotive, RemoteOK, Himalayas, Jobicy, Arbeitnow and Working Nomads for the user's target roles. Feed answers are cached for 6 hours in the `source_cache` table and shared by all users, so each feed is called a few times a day at most.
+- **Scan for jobs** (header button) runs a scan now. A scan scores every job against the user's CV and saves those at or above their minimum match score, like the local discovery.
+- **Daily scan**: `vercel.json` declares the `scans` schedule, which runs `daily_scan` in `src/api/scheduled.py` at 06:00 UTC for every user with a CV and target roles. It's a private service, so it has no URL and needs no secret. Check its runs with `vercel schedules executions list scans.daily-scan`, or run it now with `vercel schedules invoke scans.daily-scan`.
+
+Workday limits request rates, so it's searched by role and may stop early. One source failing never stops a scan; the task's result names the sources that couldn't be read.
+
 ## Not done yet
 
 - **Clerk production instance.** The connected Clerk instance is a development one (`pk_test_…`). Its sign-in works, but it shows a development banner and has low limits. A production instance needs a domain you own: add it in the Clerk dashboard, then update `AUTH_ISSUER`, `AUTH_JWKS_URL` and the publishable key.

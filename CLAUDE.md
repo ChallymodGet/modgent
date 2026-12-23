@@ -39,7 +39,7 @@ Restart uvicorn after Python file changes (project is often run without `--reloa
 ### High-level flow (current)
 
 1. **Profile** — Single SQLite row (`Profile` in `src/api/models.py`): CV path, contact, target roles, min match score, recurring answers. Edited via UI + `/profile` API.
-2. **Discovery** — `src/Agent/scraper.py` (`search_all_boards`) → `pipeline.group_by_posting` → `job_scorer.score_job` → filter → `save_job`.
+2. **Discovery** — `src/Agent/scraper.py` (`search_all_boards`, local Edge only) plus `src/Agent/job_sources.py` (both modes: watched company boards on 11 applicant-tracking systems and 6 public job feeds, plain HTTPS) → `pipeline.group_by_posting` → `job_scorer.score_job` → filter → `save_job`. Hosted users scan with `POST /discovery/scan`; Vercel runs `src/api/scheduled.py` daily. To add a source, add a `Board` or `Feed` to `job_sources.py` and a canned-answer test in `tests/test_job_sources.py`.
 3. **Apply** — `application_runner.apply_to_job` (headed Edge, persistent `browser_profile/app_session`) → `form_filler.advance_application`.
 4. **Review** — Blockers stored in `answers` table; frontend `DiffReviewModal`; `POST /automation/apply/{id}/answers` then **Continue**.
 5. **Learn** — User-typed answers → `learned_answers` (except cover letter).
@@ -51,13 +51,16 @@ src/api/
   main.py       # App assembly: core router always, automation router in local mode only
   core.py       # Jobs, profile, CV, ledger, questions, learned answers (user-scoped)
   automation.py # Discovery/apply/continue/answers + background tasks (local only)
+  discovery.py  # Watched companies + job-board API scans (both modes, user-scoped)
+  scheduled.py  # Daily scan for every ready user (Vercel Schedules)
   auth.py       # current_user: "local", or a verified JWT's sub in hosted mode
   storage.py    # CV storage: local folder or private Vercel Blob
   models.py     # SQLModel tables (user_id on each), add-only migrate(), save_job
   config.py     # Paths, seeds, mode, DB URL, auth settings, .env
 
 src/Agent/
-  scraper.py              # Job board discovery
+  scraper.py              # Job board discovery in Edge (local)
+  job_sources.py          # Job-board APIs: company boards + public feeds (no browser)
   browser.py              # open_browser: the one persistent-Edge launcher
   application_runner.py   # Open apply URL, advance steps, never Submit
   form_filler.py          # DOM/iframe fill, blockers, cover letter, dropdowns

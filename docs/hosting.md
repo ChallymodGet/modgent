@@ -31,10 +31,15 @@ This uses the website, not the CLI.
 
 6. **Deploy.** Pushing to the repository's main branch deploys. If any required variable is missing, the API refuses to start and its log names what's missing.
 
+Set the first four for Preview too. Leave `AUTH_AUTHORIZED_PARTIES` unset for Preview, because each preview has its own URL. Previews still accept only tokens from your own Clerk instance.
+
+The same setup from the CLI, after `vercel link`: `vercel integration add neon --billing-plan free_v3 --meta auth=false`, `vercel blob create-store <name> --access private --yes`, `vercel integration add clerk --billing-plan hobby_2025_08`, then `vercel env add <NAME> production --value <value>`. Each integration asks you once to accept its terms in the browser.
+
+The frontend reads the Clerk publishable key from `/config`, so it needs no build-time variables. Signed-out visitors see Clerk's sign-in card, and every API call sends the session token.
+
 ## Not done yet
 
-- **Sign-in screen.** The API already rejects requests without a valid Clerk session. The frontend's sign-in screen is wired after Clerk is provisioned (step 4 above). Until then a hosted deployment loads but can't show data.
-- **The first deploy hasn't been tested.** `api.vercel.com` was unreachable from the development machine, so the `services` config in `vercel.json` (Vercel Services, in Beta) is untested until the first dashboard deploy.
+- **Clerk production instance.** The connected Clerk instance is a development one (`pk_test_…`). Its sign-in works, but it shows a development banner and has low limits. A production instance needs a domain you own: add it in the Clerk dashboard, then update `AUTH_ISSUER`, `AUTH_JWKS_URL` and the publishable key.
 
 ## How sign-in is checked
 

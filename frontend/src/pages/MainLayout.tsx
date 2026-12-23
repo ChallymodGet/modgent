@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { Search } from 'lucide-react';
 import { useJobs, useAutomation, useApplicationReview } from '../hooks/useAgent';
 import { useTheme } from '../hooks/useTheme';
@@ -16,7 +16,8 @@ import { JobsView } from '../views/JobsView';
 import { ProfileView } from '../views/ProfileView';
 import { LedgerView } from '../views/LedgerView';
 
-export default function MainLayout({ config }: { config: AppConfig }) {
+/** `account` is the signed-in user's menu in hosted mode; local mode has none. */
+export default function MainLayout({ config, account }: { config: AppConfig; account?: ReactNode }) {
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [notice, setNotice] = useState<string | null>(null);
   const { theme, setTheme } = useTheme();
@@ -107,6 +108,7 @@ export default function MainLayout({ config }: { config: AppConfig }) {
                 )}
               </Button>
             )}
+            {account}
           </div>
         </header>
 

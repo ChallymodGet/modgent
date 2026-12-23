@@ -50,3 +50,6 @@ data/
 
 # Frontend
 .next/
+
+.vercel
+.env*

@@ -1,11 +1,15 @@
+# What the API needs in both modes. Hosted deployments install only this.
 fastapi==0.159.1
 uvicorn==0.54.0
 sqlmodel==0.0.48
 SQLAlchemy==2.1.6
 pydantic==2.14.1
 pydantic-settings==2.16.1
-playwright==1.62.0
 pdfplumber==0.11.10
 requests==2.34.2
 python-dotenv==1.2.4
 python-multipart==0.0.20
+# Hosted mode: Postgres driver, sign-in token checks, private CV storage.
+psycopg[binary]==3.3.10
+pyjwt[crypto]==2.15.1
+vercel-blob==0.6.5

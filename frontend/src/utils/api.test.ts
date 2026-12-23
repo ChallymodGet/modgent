@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { apiRequest, apiUpload, errorMessage } from './api';
+import { apiRequest, apiUpload, errorMessage, setTokenProvider } from './api';
 
 function mockFetch(ok: boolean, body: unknown) {
   const fetchMock = vi.fn().mockResolvedValue({ ok, json: () => Promise.resolve(body) });
@@ -7,7 +7,24 @@ function mockFetch(ok: boolean, body: unknown) {
   return fetchMock;
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  setTokenProvider(null);
+});
+
+describe('sign-in token', () => {
+  it('is sent when a provider is registered, and not otherwise', async () => {
+    const fetchMock = mockFetch(true, {});
+    await apiRequest('GET', '/profile');
+    expect(fetchMock.mock.calls[0][1].headers).not.toHaveProperty('Authorization');
+
+    setTokenProvider(async () => 'abc');
+    await apiRequest('GET', '/profile');
+    await apiUpload('/profile/cv', new File(['x'], 'cv.pdf'));
+    expect(fetchMock.mock.calls[1][1].headers).toMatchObject({ Authorization: 'Bearer abc' });
+    expect(fetchMock.mock.calls[2][1].headers).toMatchObject({ Authorization: 'Bearer abc' });
+  });
+});
 
 describe('apiRequest', () => {
   it('sends JSON and query params to the same origin', async () => {

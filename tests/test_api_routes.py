@@ -3,16 +3,9 @@ import asyncio
 import json
 
 import pytest
-from fastapi.testclient import TestClient
 
-from src.api import main
+from src.api import automation
 from src.api.models import ApplicationAnswer, Job, Task, get_or_create_profile
-
-
-@pytest.fixture
-def client(session):
-    with TestClient(main.app) as test_client:
-        yield test_client
 
 
 def add_job(session, job_id="1", score=80, status="Not Reviewed"):
@@ -91,7 +84,7 @@ def test_apply_and_continue_create_tasks_and_hand_off_to_the_runner(client, sess
     async def fake_runner(task_id, job_id, resume=False):
         calls.append((job_id, resume))
 
-    monkeypatch.setattr(main, "run_application_task", fake_runner)
+    monkeypatch.setattr(automation, "run_application_task", fake_runner)
     add_job(session)
 
     started = client.post("/automation/apply/1").json()
@@ -110,7 +103,7 @@ def test_discovery_creates_a_task(client, session, monkeypatch):
     async def fake_discovery(task_id):
         seen.append(task_id)
 
-    monkeypatch.setattr(main, "run_discovery_task", fake_discovery)
+    monkeypatch.setattr(automation, "run_discovery_task", fake_discovery)
 
     body = client.post("/automation/discovery").json()
 
@@ -122,7 +115,7 @@ def test_discovery_without_cv_fails_with_a_readable_message(session):
     session.add(Task(task_id="d", task_type="discovery", status="pending"))
     session.commit()
 
-    asyncio.run(main.run_discovery_task("d"))
+    asyncio.run(automation.run_discovery_task("d"))
 
     session.expire_all()
     task = session.get(Task, "d")
@@ -156,18 +149,18 @@ def stub_automation(monkeypatch):
         record["advanced"] += 1
         return record["outcome"]
 
-    monkeypatch.setattr(main, "_load_candidate", load_candidate)
-    monkeypatch.setattr(main, "_live_page", live_page)
-    monkeypatch.setattr(main, "harvest_user_filled_fields", harvest)
-    monkeypatch.setattr(main, "apply_to_job", apply_to_job)
-    monkeypatch.setattr(main, "advance_application", advance)
+    monkeypatch.setattr(automation, "_load_candidate", load_candidate)
+    monkeypatch.setattr(automation, "_live_page", live_page)
+    monkeypatch.setattr(automation, "harvest_user_filled_fields", harvest)
+    monkeypatch.setattr(automation, "apply_to_job", apply_to_job)
+    monkeypatch.setattr(automation, "advance_application", advance)
     return record
 
 
 def _run(session, resume=False):
     session.add(Task(task_id="t", task_type="apply", status="pending", job_id="1"))
     session.commit()
-    asyncio.run(main.run_application_task("t", "1", resume))
+    asyncio.run(automation.run_application_task("t", "1", resume))
     session.expire_all()
     return session.get(Task, "t")
 
@@ -206,7 +199,7 @@ def test_runner_marks_the_task_failed_with_a_public_error(session, stub_automati
 
 
 def test_public_error_explains_a_busy_browser_profile():
-    message = main._public_error(RuntimeError("Profile already in use by another process"))
+    message = automation._public_error(RuntimeError("Profile already in use by another process"))
     assert "already open" in message
 
 
@@ -217,7 +210,7 @@ def test_submitting_answers_saves_them_and_reports_no_live_window(client, sessio
     async def no_live_page(job_id):
         return None, False
 
-    monkeypatch.setattr(main, "_live_page", no_live_page)
+    monkeypatch.setattr(automation, "_live_page", no_live_page)
     add_job(session)
     session.add(ApplicationAnswer(answer_id=1, job_id="1", question="Why us?", draft_answer="Draft"))
     session.commit()

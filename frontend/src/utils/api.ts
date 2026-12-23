@@ -2,13 +2,29 @@
 // In dev, Vite forwards these paths to the API (vite.config.ts); in a build,
 // FastAPI serves the page and the API together (src/api/main.py).
 
+/**
+ * Supplies the signed-in user's session token in hosted mode. The sign-in
+ * provider registers it once; local mode never sets one.
+ */
+type TokenProvider = () => Promise<string | null>;
+let tokenProvider: TokenProvider | null = null;
+
+export function setTokenProvider(provider: TokenProvider | null) {
+  tokenProvider = provider;
+}
+
+async function authHeaders(): Promise<Record<string, string>> {
+  const token = tokenProvider ? await tokenProvider() : null;
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 interface RequestOptions {
   body?: unknown;
   params?: Record<string, string>;
 }
 
 async function send<T>(url: string, init: RequestInit, fallbackError: string): Promise<T> {
-  const response = await fetch(url, init);
+  const response = await fetch(url, { ...init, headers: { ...(init.headers as Record<string, string>), ...(await authHeaders()) } });
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({}));
     throw new Error(errorData.detail || fallbackError);

@@ -18,3 +18,14 @@ def session():
     init_db()
     with Session(engine) as db:
         yield db
+
+
+@pytest.fixture
+def client(session):
+    """The full local-mode app over HTTP, against the throwaway database."""
+    from fastapi.testclient import TestClient
+
+    from src.api.main import app
+
+    with TestClient(app) as test_client:
+        yield test_client

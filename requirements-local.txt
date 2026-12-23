@@ -1,0 +1,3 @@
+# Running ModGent on your own machine: adds the browser automation.
+-r requirements.txt
+playwright==1.62.0

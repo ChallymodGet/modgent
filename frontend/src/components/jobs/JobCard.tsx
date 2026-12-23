@@ -14,13 +14,13 @@ const VISIBLE_ACTIONS = 2;
 export const jobTableColumns = 'lg:grid-cols-[minmax(12rem,1fr)_7.5rem_11.5rem]';
 
 function run(action: JobAction, job: Job, actions: JobActions) {
-  if (action.kind === 'continue') actions.continue(job.job_id);
-  else if (action.kind === 'apply') actions.apply(job.job_id);
+  if (action.kind === 'continue') actions.continue?.(job.job_id);
+  else if (action.kind === 'apply') actions.apply?.(job.job_id);
   else if (action.status) actions.setStatus(job.job_id, action.status);
 }
 
 export function JobCard({ job, actions, className }: { job: Job; actions: JobActions; className?: string }) {
-  const available = actionsForStatus(job.status);
+  const available = actionsForStatus(job.status, { automation: Boolean(actions.apply) });
   const visible = available.slice(0, VISIBLE_ACTIONS);
   const overflow = available.slice(VISIBLE_ACTIONS);
 

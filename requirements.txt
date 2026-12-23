@@ -13,3 +13,5 @@ python-multipart==0.0.20
 psycopg[binary]==3.3.10
 pyjwt[crypto]==2.15.1
 vercel-blob==0.6.5
+# The daily scan on Vercel (src/api/scheduled.py).
+vercel-schedules==0.1.6

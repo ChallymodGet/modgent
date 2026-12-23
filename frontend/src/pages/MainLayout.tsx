@@ -22,7 +22,7 @@ export default function MainLayout({ config, account }: { config: AppConfig; acc
   const [notice, setNotice] = useState<string | null>(null);
   const { theme, setTheme } = useTheme();
   const { jobs, isLoading: jobsLoading, refresh } = useJobs();
-  const { tasks, activeTaskId, triggerDiscovery, triggerApply, triggerContinue } = useAutomation();
+  const { tasks, activeTaskId, apiScanning, runApiScan, triggerDiscovery, triggerApply, triggerContinue } = useAutomation();
   const review = useApplicationReview();
 
   /** Runs an action; any error becomes the notice bar. */
@@ -38,6 +38,11 @@ export default function MainLayout({ config, account }: { config: AppConfig; acc
     };
 
   const handleDiscovery = withNotice(triggerDiscovery);
+  // Hosted: read the watched company boards and job feeds, then say what was found.
+  const handleApiScan = withNotice(async () => {
+    const task = await runApiScan();
+    if (task.result) setNotice(task.result);
+  });
   const jobActions: JobActions = {
     // Hosted mode can't drive a browser; the user applies on the site and marks it.
     ...(config.automation && { apply: withNotice(triggerApply), continue: withNotice(triggerContinue) }),
@@ -106,6 +111,12 @@ export default function MainLayout({ config, account }: { config: AppConfig; acc
                     <span className="hidden sm:inline">Start discovery</span>
                   </>
                 )}
+              </Button>
+            )}
+            {!config.automation && (
+              <Button variant="primary" size="sm" onClick={handleApiScan} isLoading={apiScanning} className="max-md:h-9">
+                <Search size={14} strokeWidth={1.75} />
+                {apiScanning ? 'Scanning' : <><span className="sm:hidden">Scan</span><span className="hidden sm:inline">Scan for jobs</span></>}
               </Button>
             )}
             {account}

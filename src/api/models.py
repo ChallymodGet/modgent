@@ -121,6 +121,30 @@ class LearnedAnswer(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
+class WatchedCompany(SQLModel, table=True):
+    """A company careers board the user follows. Scans read its open jobs through the board's API."""
+
+    __tablename__ = "companies"
+    __table_args__ = (sa.Index("uq_companies_user_board", "user_id", "provider", "slug", unique=True),)
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: str = owner_field()
+    provider: str  # a key of job_sources.BOARDS
+    slug: str  # the company's id on that board
+    name: str
+    added_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class SourceCache(SQLModel, table=True):
+    """Recent answers from public job feeds, shared by all users so each feed is called sparingly."""
+
+    __tablename__ = "source_cache"
+
+    key: str = Field(primary_key=True)
+    body: str = Field(sa_column=sa.Column(sa.Text, nullable=False))
+    fetched_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
 class Profile(SQLModel, table=True):
     """
     One row per user: personal details, target-role preferences, recurring

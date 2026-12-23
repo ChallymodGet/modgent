@@ -23,7 +23,9 @@ from src.Agent.read_cv import extract_cv_text
 from src.Agent.scraper import search_all_boards
 from src.api.auth import current_user
 from src.api.core import owned_job, status_hooks
+from src.api.discovery import fetch_source_jobs
 from src.api.models import (
+    LOCAL_USER,
     AnswerUpdate,
     ApplicationAnswer,
     Job,
@@ -127,7 +129,7 @@ async def run_discovery_task(task_id: str):
                 "phase": "preparing",
                 "found": 0,
                 "message": "Reading your CV",
-                "boards": {"LinkedIn": "waiting", "Indeed": "waiting", "Wellfound": "waiting"},
+                "boards": {"LinkedIn": "waiting", "Indeed": "waiting", "Wellfound": "waiting", "Job APIs": "waiting"},
                 "counts": {},
             })
             core_skills = await asyncio.to_thread(build_skills_from_cv, profile.cv_path)
@@ -138,6 +140,18 @@ async def run_discovery_task(task_id: str):
                 location=profile.job_search_location,
                 on_progress=publish,
             )
+
+            # Then the watched company boards and public feeds, the same sources hosted scans read.
+            boards = latest.get("boards", {})
+            counts = latest.get("counts", {})
+            await publish({
+                "phase": "searching", "found": len(jobs), "message": "Reading company boards and job feeds",
+                "boards": {**boards, "Job APIs": "reading"}, "counts": counts,
+            })
+            api_jobs, _ = await asyncio.to_thread(fetch_source_jobs, session, LOCAL_USER, roles)
+            jobs = jobs + api_jobs
+            latest["boards"] = {**boards, "Job APIs": "done"}
+            latest["counts"] = {**counts, "Job APIs": len(api_jobs)}
 
             await publish({
                 "phase": "scoring",

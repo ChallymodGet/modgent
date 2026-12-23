@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiRequest, apiUpload, errorMessage, setTokenProvider } from './api';
 
+describe('empty replies', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('resolves a 204 without parsing a body', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
+    await expect(apiRequest('DELETE', '/companies/1')).resolves.toBeUndefined();
+  });
+});
+
 function mockFetch(ok: boolean, body: unknown) {
   const fetchMock = vi.fn().mockResolvedValue({ ok, json: () => Promise.resolve(body) });
   vi.stubGlobal('fetch', fetchMock);

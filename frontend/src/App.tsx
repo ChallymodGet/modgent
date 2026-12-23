@@ -3,6 +3,7 @@ import { apiRequest, errorMessage } from './utils/api';
 import type { AppConfig } from './types';
 import { EmptyState, LoadingState } from './components/ui/Surface';
 import MainLayout from './pages/MainLayout';
+import { HostedAuth } from './components/HostedAuth';
 
 /** Loads what the server can do (local or hosted) before anything else renders. */
 export default function App() {
@@ -27,6 +28,13 @@ export default function App() {
       <div className="h-dvh bg-canvas p-6">
         <LoadingState />
       </div>
+    );
+  }
+  if (config.auth) {
+    return (
+      <HostedAuth publishableKey={config.auth.publishable_key}>
+        {(account) => <MainLayout config={config} account={account} />}
+      </HostedAuth>
     );
   }
   return <MainLayout config={config} />;

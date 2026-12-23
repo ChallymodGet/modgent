@@ -1,4 +1,6 @@
 """Watched companies and API scans, over HTTP in local mode. Board reads and the CV are stubbed."""
+from datetime import datetime, timedelta, timezone
+
 import pytest
 from sqlmodel import select
 
@@ -124,3 +126,21 @@ def test_db_cache_round_trip_and_expiry(session):
     cache.put("k", "v2")
     assert cache.get("k", 60) == "v2"
     assert cache.get("k", -1) is None  # older than the allowed age
+
+
+def test_scheduled_scan_stops_in_time_and_puts_the_waiting_first(session, ready_profile, monkeypatch):
+    from src.api.models import Profile, Task
+
+    for user in ("user_b", "user_c"):
+        session.add(Profile(user_id=user, cv_path=ready_profile.cv_path, cv_filename="cv.pdf", target_roles="Designer"))
+    # user_b was scanned an hour ago; user_c and "local" never.
+    session.add(Task(task_id="old", user_id="user_b", task_type="discovery", status="completed",
+                     created_at=datetime.now(timezone.utc) - timedelta(hours=1)))
+    session.commit()
+    scanned = []
+    monkeypatch.setattr(discovery, "scan_for_user", lambda s, user: scanned.append(user) or Task(task_id=user, user_id=user, task_type="discovery", status="completed", result="ok"))
+    ticks = iter([0, 0, 100, 300, 300])  # start, then before each user
+
+    results = discovery.scan_all_users(time_budget=240, clock=lambda: next(ticks))
+    assert scanned[0] != "user_b" and len(scanned) == 2
+    assert results["user_b"] == "skipped: out of time, first in line next run"

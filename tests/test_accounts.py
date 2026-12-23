@@ -176,8 +176,9 @@ def hosted(monkeypatch, signing_key, session, tmp_path):
             yield path
 
     store = MemoryStore()
-    from src.api import drafts as draft_routes, extension as extension_routes
+    from src.api import account as account_routes, drafts as draft_routes, extension as extension_routes
 
+    monkeypatch.setattr(account_routes, "cv_store", lambda: store)
     monkeypatch.setattr(extension_routes, "cv_store", lambda: store)
     monkeypatch.setattr(draft_routes, "cv_store", lambda: store)
     monkeypatch.setattr(core, "cv_store", lambda: store)
@@ -188,9 +189,10 @@ def hosted(monkeypatch, signing_key, session, tmp_path):
     # Hosted mode has the core and API-discovery routes, never the automation ones.
     from fastapi import FastAPI
 
-    from src.api import discovery, drafts, extension
+    from src.api import account, discovery, drafts, extension
 
     hosted_app = FastAPI()
+    hosted_app.include_router(account.router)
     hosted_app.include_router(core.router)
     hosted_app.include_router(discovery.router)
     hosted_app.include_router(extension.router)
@@ -469,3 +471,113 @@ def test_hosted_drafts_only_for_your_own_jobs(hosted, signing_key, session, monk
     # The extension key is not a session, so it can't spend the AI budget.
     key = {"Authorization": f"Bearer {hosted.post('/extension/token', headers=b).json()['token']}"}
     assert hosted.post("/drafts/answer", headers=key, json={"job_id": "b-1", "question": "Why us?"}).status_code == 401
+
+
+# --- Your data: export and delete ---
+
+
+def test_export_holds_only_your_data(hosted, signing_key, session):
+    a, b = as_user(signing_key, "user_a"), as_user(signing_key, "user_b")
+    hosted.put("/profile", json={"name": "Ada"}, headers=a)
+    hosted.put("/profile", json={"name": "Bob"}, headers=b)
+    session.add(Job(job_id="a-1", user_id="user_a", title="Designer", company="Acme", location="Remote",
+                    url="https://example.com", description="", match_score=80, source="Job APIs", status="Not Reviewed"))
+    session.add(ApplicationAnswer(job_id="a-1", question="Why us?", draft_answer="Because"))
+    session.commit()
+
+    response = hosted.get("/account/export", headers=b)
+    assert response.headers["content-disposition"] == 'attachment; filename="modgent-data.json"'
+    data = response.json()
+    assert data["profile"]["name"] == "Bob" and data["jobs"] == [] and data["application_answers"] == []
+
+    data = hosted.get("/account/export", headers=a).json()
+    assert data["profile"]["name"] == "Ada"
+    assert [job["job_id"] for job in data["jobs"]] == ["a-1"]
+    assert [row["question"] for row in data["application_answers"]] == ["Why us?"]
+    assert "cv_path" not in data["profile"]
+
+
+def test_delete_removes_everything_you_stored(hosted, signing_key, session):
+    from src.api.models import AiUsage, ExtensionToken, Profile, RateEvent, Task, WatchedCompany
+
+    a, b = as_user(signing_key, "user_a"), as_user(signing_key, "user_b")
+    hosted.post("/profile/cv", headers=a, files={"file": ("cv.pdf", PDF, "application/pdf")})
+    hosted.post("/profile/cv", headers=b, files={"file": ("cv.pdf", PDF, "application/pdf")})
+    hosted.post("/extension/token", headers=a)
+    session.add(Job(job_id="a-1", user_id="user_a", title="Designer", company="Acme", location="Remote",
+                    url="https://example.com", description="", match_score=80, source="Job APIs", status="Not Reviewed"))
+    session.add(Task(task_id="t1", user_id="user_a", task_type="apply", status="completed", job_id="a-1"))
+    session.add(ApplicationAnswer(job_id="a-1", question="Why us?", draft_answer="Because"))
+    session.add(LearnedAnswer(user_id="user_a", question_key="notice", question="Notice?", answer="1 month"))
+    session.add(WatchedCompany(user_id="user_a", provider="greenhouse", slug="acme", name="Acme"))
+    session.add(AiUsage(user_id="user_a", kind="answer", cost_usd=0.01))
+    session.commit()
+
+    assert hosted.request("DELETE", "/account", headers=a, json={"confirm": "yes"}).status_code == 400
+    assert hosted.request("DELETE", "/account", headers=a, json={"confirm": "DELETE"}).status_code == 204
+
+    for model in (Job, Task, LearnedAnswer, WatchedCompany, ExtensionToken, RateEvent, Profile):
+        assert session.exec(select(model).where(model.user_id == "user_a")).all() == [], model.__name__
+    assert session.exec(select(ApplicationAnswer)).all() == []
+    # The spend still counts toward the site's budget, but no longer names the user.
+    assert [(row.user_id, row.cost_usd) for row in session.exec(select(AiUsage)).all()] == [("deleted", 0.01)]
+    # Only user_a's CV file is gone.
+    assert list(hosted.store.files) == ["cv/user_b/1.pdf"]
+    assert hosted.get("/profile", headers=b).json()["cv_filename"] == "cv.pdf"
+    # Signing in again starts empty.
+    assert hosted.get("/profile", headers=a).json()["cv_filename"] == ""
+
+
+# --- Rate limits ---
+
+
+def test_rate_limits_are_per_user_and_say_when_to_retry(hosted, signing_key, session, monkeypatch):
+    from src.api import limits
+
+    monkeypatch.setattr(limits, "EXTENSION_TOKEN", limits.Limit("extension_token", 2, 3600, "extension connections"))
+    a, b = as_user(signing_key, "user_a"), as_user(signing_key, "user_b")
+    assert hosted.post("/extension/token", headers=a).status_code == 201
+    assert hosted.post("/extension/token", headers=a).status_code == 201
+    refused = hosted.post("/extension/token", headers=a)
+    assert refused.status_code == 429
+    assert refused.json()["detail"] == "Too many extension connections for now. Try again in 60 minutes."
+    assert 3500 < int(refused.headers["retry-after"]) <= 3600
+    assert hosted.post("/extension/token", headers=b).status_code == 201
+
+
+def test_rate_limit_window_moves_on(session, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from fastapi import HTTPException
+
+    from src.api import limits
+    from src.api.models import RateEvent
+
+    monkeypatch.setattr(settings, "app_mode", "hosted")
+    scan = limits.Limit("scan", 1, 600, "scans")
+    limits.check(session, "user_a", scan)
+    with pytest.raises(HTTPException):
+        limits.check(session, "user_a", scan)
+    # An hour-old use is outside the 10-minute window; a two-day-old one is pruned.
+    for row in session.exec(select(RateEvent)).all():
+        row.created_at = datetime.now(timezone.utc) - timedelta(hours=1)
+    session.add(RateEvent(user_id="user_a", action="scan", created_at=datetime.now(timezone.utc) - timedelta(days=2)))
+    session.commit()
+    limits.check(session, "user_a", scan)
+    assert len(session.exec(select(RateEvent)).all()) == 2
+
+
+def test_cv_must_fit_under_the_hosting_request_limit(hosted, signing_key):
+    a = as_user(signing_key, "user_a")
+    too_big = b"%PDF" + b"0" * (4 * 1024 * 1024)
+    response = hosted.post("/profile/cv", headers=a, files={"file": ("cv.pdf", too_big, "application/pdf")})
+    assert response.status_code == 413 and "4 MB" in response.json()["detail"]
+
+
+def test_profile_fields_are_bounded(hosted, signing_key):
+    a = as_user(signing_key, "user_a")
+    assert hosted.put("/profile", headers=a, json={"name": "x" * 201}).status_code == 422
+    assert hosted.put("/profile", headers=a, json={"min_match_score": 101}).status_code == 422
+    many = {f"q{i}": "a" for i in range(31)}
+    assert hosted.put("/profile", headers=a, json={"recurring_answers": many}).status_code == 422
+    assert hosted.put("/profile", headers=a, json={"name": "Ada Lovelace", "min_match_score": 60}).status_code == 200

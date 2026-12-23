@@ -1,10 +1,10 @@
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Annotated, Dict, List, Optional
 
 import sqlalchemy as sa
-from pydantic import BaseModel
+from pydantic import BaseModel, Field as PydanticField, StringConstraints
 from sqlmodel import Field, Session, SQLModel, create_engine, select
 
 from src.api.config import settings
@@ -154,6 +154,17 @@ class AiUsage(SQLModel, table=True):
     cost_usd: float = 0.0
 
 
+class RateEvent(SQLModel, table=True):
+    """One use of a rate-limited action (src/api/limits.py). Pruned after a day."""
+
+    __tablename__ = "rate_events"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: str = owner_field()
+    action: str = Field(index=True)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), index=True)
+
+
 class ExtensionToken(SQLModel, table=True):
     """
     The browser extension's key. Only its SHA-256 is stored; the key itself is
@@ -231,18 +242,28 @@ class RecurringAnswers(BaseModel):
     salary_expectation: str = ""
 
 
+ShortText = Annotated[str, StringConstraints(max_length=200)]
+# Up to 30 saved answers, each a short key and an answer of a few paragraphs.
+BoundedAnswers = Annotated[
+    Dict[Annotated[str, StringConstraints(max_length=100)], Annotated[str, StringConstraints(max_length=2000)]],
+    PydanticField(max_length=30),
+]
+
+
 class ProfileUpdate(BaseModel):
-    name: Optional[str] = None
-    email: Optional[str] = None
-    phone: Optional[str] = None
-    linkedin_url: Optional[str] = None
-    portfolio_url: Optional[str] = None
-    location: Optional[str] = None
-    country: Optional[str] = None
-    job_search_location: Optional[str] = None
-    target_roles: Optional[str] = None
-    min_match_score: Optional[int] = None
-    recurring_answers: Optional[Dict[str, str]] = None
+    """Bounded, so one account can't fill the database through its profile."""
+
+    name: Optional[ShortText] = None
+    email: Optional[ShortText] = None
+    phone: Optional[Annotated[str, StringConstraints(max_length=50)]] = None
+    linkedin_url: Optional[Annotated[str, StringConstraints(max_length=500)]] = None
+    portfolio_url: Optional[Annotated[str, StringConstraints(max_length=500)]] = None
+    location: Optional[ShortText] = None
+    country: Optional[ShortText] = None
+    job_search_location: Optional[ShortText] = None
+    target_roles: Optional[Annotated[str, StringConstraints(max_length=1000)]] = None
+    min_match_score: Optional[Annotated[int, PydanticField(ge=0, le=100)]] = None
+    recurring_answers: Optional[BoundedAnswers] = None
 
 
 class ProfileOut(BaseModel):

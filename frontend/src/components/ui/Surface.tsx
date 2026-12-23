@@ -7,7 +7,7 @@ export function Card({ className, ...rest }: React.HTMLAttributes<HTMLElement>) 
 }
 
 /** A padded Card with a heading, for form groups. */
-export function FormCard({ title, description, icon, children }: { title: string; description?: string; icon?: React.ReactNode; children: React.ReactNode }) {
+export function FormCard({ title, description, icon, children }: { title: string; description?: React.ReactNode; icon?: React.ReactNode; children: React.ReactNode }) {
   return (
     <Card className="space-y-4 p-4 sm:p-5">
       <div>

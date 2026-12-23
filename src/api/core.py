@@ -11,6 +11,7 @@ from sqlmodel import Session, select
 
 from src.Agent.form_filler import find_learned_answer, load_learned_map
 from src.api.auth import current_user
+from src.api import limits
 from src.api.config import settings
 from src.api.models import (
     JOB_STATUSES,
@@ -30,7 +31,9 @@ from src.api.storage import cv_store
 router = APIRouter()
 
 # Uploads larger than this are refused before they reach storage.
-MAX_CV_BYTES = 5 * 1024 * 1024
+# Vercel refuses request bodies over 4.5 MB before they reach the API, so 4 MB
+# keeps the refusal ours, with a message that says what to do.
+MAX_CV_BYTES = 4 * 1024 * 1024
 
 # Called after a job's status changes, with (job_id, status, session, user_id).
 # Local mode registers one that saves what the user typed into the open
@@ -114,10 +117,11 @@ async def upload_cv(file: UploadFile = File(...), session: Session = Depends(get
         raise HTTPException(status_code=400, detail="Only PDF files are supported for the CV.")
     contents = await file.read(MAX_CV_BYTES + 1)
     if len(contents) > MAX_CV_BYTES:
-        raise HTTPException(status_code=413, detail="The CV must be 5 MB or smaller.")
+        raise HTTPException(status_code=413, detail="The CV must be 4 MB or smaller.")
     if not contents.startswith(b"%PDF"):
         raise HTTPException(status_code=400, detail="That file isn't a PDF.")
 
+    limits.check(session, user, limits.CV_UPLOAD)
     profile = get_or_create_profile(session, user)
     store = cv_store()
     previous = profile.cv_path

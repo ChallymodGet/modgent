@@ -75,6 +75,25 @@ Every draft is recorded in `ai_usage` before the model is called, priced at the 
 
 **To turn drafting on:** `vercel env add AI_MONTHLY_BUDGET_USD production --value 5`, then redeploy. As a second, hard stop that doesn't depend on this code, set the same limit on the gateway itself: `vercel ai-gateway budgets set --help` shows the flags. Spend per user shows in AI Gateway Logs.
 
+## Launch safeguards
+
+- **Your data** (Profile tab): *Download my data* (`GET /account/export`) returns everything stored for the user as JSON. *Delete my data* (`DELETE /account`, the user must type DELETE) removes every row they own and their CV file. AI spending rows stay, without their id, so the monthly budget stays accurate. The sign-in account itself remains with Clerk. A local install has no delete: its data is `jobs.db` and `data/cv/`.
+- **Rate limits** (`src/api/limits.py`, hosted only, per user, stored in `rate_events`):
+
+  | Action | Limit |
+  |---|---|
+  | Scans | 6 per hour |
+  | Companies added | 30 per hour |
+  | CV uploads | 20 per hour |
+  | Extension connections | 20 per hour |
+  | Data exports | 10 per hour |
+
+  Going over returns a 429 that says when to retry.
+- **CVs** are capped at 4 MB, under Vercel's 4.5 MB request limit. Profile fields have length limits.
+- **The daily scan** starts with the users who've waited longest, and stops starting new scans after 240 s, inside the 300 s function limit. Whoever is left goes first the next day.
+- **Security headers** (`vercel.json` → `headers`): a Content-Security-Policy that allows only this site, Clerk (`*.clerk.accounts.dev`, `*.protect.clerk.com`, `img.clerk.com`), Cloudflare's challenge and Google Fonts. Also `frame-ancestors 'none'` and `X-Frame-Options: DENY` against clickjacking, `nosniff`, a referrer policy and a permissions policy. **When you move Clerk to a production instance on your own domain, add its Frontend API host (`clerk.<your-domain>`) to `script-src` and `connect-src`.** Otherwise sign-in stops loading.
+- **Privacy notice:** `frontend/public/privacy.html`, linked from the sign-in screen and the Profile tab.
+
 ## Not done yet
 
 - **Clerk production instance.** The connected Clerk instance is a development one (`pk_test_…`). Its sign-in works, but it shows a development banner and has low limits. A production instance needs a domain you own: add it in the Clerk dashboard, then update `AUTH_ISSUER`, `AUTH_JWKS_URL` and the publishable key.

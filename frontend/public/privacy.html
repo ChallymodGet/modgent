@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="/Logos/Icon%20mark.svg" />
+    <title>Privacy · ModGent</title>
+    <style>
+      :root { color-scheme: light dark; --ink: #0f172a; --soft: #475569; --line: #e2e8f0; --bg: #f8fafc; --accent: #7c3aed; }
+      @media (prefers-color-scheme: dark) { :root { --ink: #e2e8f0; --soft: #94a3b8; --line: #1e293b; --bg: #0a0a0f; --accent: #a78bfa; } }
+      body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.65 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+      main { max-width: 42rem; margin: 0 auto; padding: 3rem 1.25rem 4rem; }
+      h1 { font-size: 1.5rem; letter-spacing: -0.01em; margin: 0 0 0.25rem; }
+      h2 { font-size: 1rem; margin: 2rem 0 0.5rem; }
+      p, li { color: var(--soft); }
+      ul { padding-left: 1.2rem; }
+      a { color: var(--accent); }
+      .updated { font-size: 0.8rem; }
+      hr { border: 0; border-top: 1px solid var(--line); margin: 2rem 0; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Privacy</h1>
+      <p class="updated">Last updated 23 December 2026</p>
+
+      <p>ModGent helps you find jobs and fill in applications. You stay in charge: it never submits an application for you. This page explains what it stores and who handles it.</p>
+
+      <h2>What ModGent stores</h2>
+      <ul>
+        <li><strong>Your profile:</strong> the contact details, target roles and saved answers you enter.</li>
+        <li><strong>Your CV:</strong> the PDF you upload, kept in private storage that only the app can read.</li>
+        <li><strong>Jobs and activity:</strong> jobs found for you, their status, and a log of your scans.</li>
+        <li><strong>Answers:</strong> answers you've typed into applications and chose to save, so they can be filled in next time. Equal-opportunity and demographic questions (gender, ethnicity, disability, veteran status and similar) are never saved.</li>
+        <li><strong>Watched companies</strong> and, if you connect it, a scrambled (hashed) copy of the browser extension's key.</li>
+        <li><strong>Usage counts:</strong> the number of scans and AI drafts you've run, so limits can be applied fairly.</li>
+      </ul>
+
+      <h2>Who handles it</h2>
+      <ul>
+        <li><strong>Clerk</strong> handles sign-in. Your password never reaches ModGent.</li>
+        <li><strong>Vercel</strong> hosts the app and stores CVs. <strong>Neon</strong> hosts the database.</li>
+        <li><strong>AI drafts</strong>, when they're switched on, send the job description and your CV text to an AI model through Vercel AI Gateway. That happens only when you ask for a draft.</li>
+        <li><strong>Job boards:</strong> ModGent reads public job listings from them. It doesn't send them anything about you.</li>
+      </ul>
+      <p>Your data isn't sold, and it isn't used for advertising.</p>
+
+      <h2>The browser extension</h2>
+      <p>The extension reads an application page only when you click <em>Fill this page</em>. It fills in what it knows from your profile and leaves the rest for you. It never clicks Submit.</p>
+
+      <h2>Your choices</h2>
+      <ul>
+        <li><strong>Download</strong> everything ModGent stores for you: Profile → Your data → Download my data.</li>
+        <li><strong>Delete</strong> it all: Profile → Your data → Delete my data. Your CV file and records are removed straight away. Records of AI spending are kept without your name, so the site's budget stays accurate.</li>
+        <li><strong>Disconnect</strong> the browser extension at any time from Profile.</li>
+      </ul>
+
+      <hr />
+      <p><a href="/">Back to ModGent</a></p>
+    </main>
+  </body>
+</html>

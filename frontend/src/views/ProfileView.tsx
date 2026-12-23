@@ -8,6 +8,7 @@ import { Button, buttonClasses } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { FormCard, LoadingState, SectionHeader } from '../components/ui/Surface';
 import { CompaniesCard } from '../components/CompaniesCard';
+import { ExtensionCard } from '../components/ExtensionCard';
 
 type InputAttrs = Omit<React.ComponentProps<typeof Input>, 'value' | 'onChange' | 'label'>;
 interface FieldSpec<K extends string> extends InputAttrs {
@@ -134,6 +135,8 @@ export function ProfileView() {
       </FormCard>
 
       <CompaniesCard />
+
+      <ExtensionCard />
 
       <FormCard title="Answers that repeat">
         <FieldGrid fields={RECURRING_FIELDS} values={form.recurring_answers} onChange={setRecurring} />

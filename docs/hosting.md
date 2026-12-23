@@ -7,7 +7,8 @@ ModGent runs in two modes, chosen by `APP_MODE`:
 | Users | Just you, no sign-in | Anyone with an account |
 | Database | `jobs.db` (SQLite) | Postgres (`DATABASE_URL`) |
 | CVs | `data/cv/` | Private Vercel Blob |
-| Discovery and Apply | Edge on your machine | Not on the server. The browser extension does this (step 3) |
+| Discovery | Edge on your machine, plus job-board APIs | Job-board APIs, daily and on demand |
+| Apply | Edge on your machine | The browser extension, in the user's own browser |
 
 Your local install keeps working exactly as before. Its rows belong to the user `local`.
 
@@ -47,6 +48,16 @@ Hosted users can't use the Edge discovery, so jobs come from public job-board AP
 - **Daily scan**: `vercel.json` declares the `scans` schedule, which runs `daily_scan` in `src/api/scheduled.py` at 06:00 UTC for every user with a CV and target roles. It's a private service, so it has no URL and needs no secret. Check its runs with `vercel schedules executions list scans.daily-scan`, or run it now with `vercel schedules invoke scans.daily-scan`.
 
 Workday limits request rates, so it's searched by role and may stop early. One source failing never stops a scan; the task's result names the sources that couldn't be read.
+
+## Applying (hosted): the browser extension
+
+The server never opens a browser. Each user installs the extension in `extension/` (Profile → **Browser extension**). The frontend build zips it as `/modgent-extension.zip`. It loads unpacked until it's published to the Chrome Web Store.
+
+- **Connect extension** creates a key (`POST /extension/token`) and hands it to the extension on the ModGent page. Only a SHA-256 hash is stored, in `extension_tokens`. Connecting again replaces the key, and **Disconnect** deletes it.
+- The key opens only `/extension/fill-data`, `/extension/cv` and `/extension/learned-answers`. It isn't a session: every other route still needs Clerk sign-in.
+- On an application page, **Fill this page** fills empty fields from the profile and outlines what it couldn't answer. It never clicks Submit. **Save my answers** stores what the user typed as learned answers. Protected questions are never stored.
+
+Details: [extension/README.md](../extension/README.md).
 
 ## Not done yet
 

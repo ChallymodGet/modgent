@@ -1,0 +1,56 @@
+{
+  "_about": "Field labels and the answer each should get. Checked against src/Agent/form_filler.py (tests/test_field_parity.py) and extension/filler.js (extension/filler.test.js), so the local agent and the extension stay in step.",
+  "data": {
+    "contact": {
+      "name": "Ada Lovelace",
+      "email": "ada@example.com",
+      "phone": "+44 20 7946 0000",
+      "linkedin_url": "https://linkedin.com/in/ada",
+      "portfolio_url": "https://ada.design",
+      "location": "London",
+      "country": "United Kingdom"
+    },
+    "recurring_answers": {
+      "work_authorization": "Yes",
+      "sponsorship_required": "No",
+      "how_heard": "LinkedIn",
+      "non_compete": "No",
+      "willing_to_relocate": "Open to relocation",
+      "years_experience": "6",
+      "salary_expectation": "70,000 GBP"
+    },
+    "learned": {
+      "what is your notice period?": "One month"
+    }
+  },
+  "cases": [
+    { "field": "email address", "expect": "ada@example.com" },
+    { "field": "phone number", "expect": "+44 20 7946 0000" },
+    { "field": "mobile", "expect": "+44 20 7946 0000" },
+    { "field": "tell us about yourself", "expect": null },
+    { "field": "linkedin profile", "expect": "https://linkedin.com/in/ada" },
+    { "field": "portfolio or website", "expect": "https://ada.design" },
+    { "field": "first name", "expect": "Ada" },
+    { "field": "last name", "expect": "Lovelace" },
+    { "field": "full name", "expect": "Ada Lovelace" },
+    { "field": "name", "expect": "Ada Lovelace" },
+    { "field": "country of residence", "expect": "United Kingdom" },
+    { "field": "current location city", "expect": "London" },
+    { "field": "personal statement", "expect": null },
+    { "field": "are you willing to relocate?", "expect": "Open to relocation" },
+    { "field": "are you legally authorized to work in the uk?", "expect": "Yes" },
+    { "field": "will you now or in the future require sponsorship?", "expect": "No" },
+    { "field": "how did you hear about us?", "expect": "LinkedIn" },
+    { "field": "are you bound by a non-compete agreement?", "expect": "No" },
+    { "field": "how many years of experience do you have with figma?", "expect": "6" },
+    { "field": "describe your experience with design systems", "expect": null },
+    { "field": "expected salary", "expect": "70,000 GBP" },
+    { "field": "what is your notice period?", "expect": "One month" },
+    { "field": "please tell us: what is your notice period? required", "expect": "One month" },
+    { "field": "gender", "expect": null },
+    { "field": "are you a protected veteran?", "expect": null },
+    { "field": "voluntary self-identification email", "expect": null },
+    { "field": "upload your resume", "expect": null, "upload": true },
+    { "field": "cv", "expect": null, "upload": true }
+  ]
+}

@@ -1,6 +1,7 @@
 """Accounts: the migration from the single-user database, sign-in checks, and per-user isolation."""
 import subprocess
 import sys
+from contextlib import contextmanager
 import time
 
 import jwt
@@ -167,7 +168,16 @@ def hosted(monkeypatch, signing_key, session, tmp_path):
         def exists(self, ref):
             return ref in self.files
 
+        @contextmanager
+        def local_path(self, ref):
+            path = tmp_path / "cv-copy.pdf"
+            path.write_bytes(self.files[ref])
+            yield path
+
     store = MemoryStore()
+    from src.api import extension as extension_routes
+
+    monkeypatch.setattr(extension_routes, "cv_store", lambda: store)
     monkeypatch.setattr(core, "cv_store", lambda: store)
     monkeypatch.setattr(storage, "cv_store", lambda: store)
     import src.api.models as models
@@ -176,11 +186,12 @@ def hosted(monkeypatch, signing_key, session, tmp_path):
     # Hosted mode has the core and API-discovery routes, never the automation ones.
     from fastapi import FastAPI
 
-    from src.api import discovery
+    from src.api import discovery, extension
 
     hosted_app = FastAPI()
     hosted_app.include_router(core.router)
     hosted_app.include_router(discovery.router)
+    hosted_app.include_router(extension.router)
     with TestClient(hosted_app) as client:
         client.store = store
         yield client
@@ -356,3 +367,72 @@ def test_users_only_see_and_remove_their_own_companies(hosted, signing_key, monk
     assert hosted.delete(f"/companies/{added.json()['id']}", headers=b).status_code == 404
     assert hosted.get("/companies").status_code == 401
     assert hosted.post("/discovery/scan").status_code == 401
+
+
+# --- Browser extension keys ---
+
+
+def test_extension_key_opens_only_the_extension_routes(hosted, signing_key):
+    a = as_user(signing_key, "user_a")
+    assert hosted.get("/extension/token", headers=a).json() == {"connected": False, "created_at": None, "last_used_at": None}
+    hosted.put("/profile", json={"name": "Ada Lovelace"}, headers=a)
+
+    token = hosted.post("/extension/token", headers=a).json()["token"]
+    assert token.startswith("mgx_")
+    key = {"Authorization": f"Bearer {token}"}
+
+    data = hosted.get("/extension/fill-data", headers=key).json()
+    assert data["contact"]["name"] == "Ada Lovelace" and data["has_cv"] is False
+    assert hosted.get("/extension/cv", headers=key).status_code == 404
+    status = hosted.get("/extension/token", headers=a).json()
+    assert status["connected"] is True and status["last_used_at"]
+
+    # The key is not a session: no jobs, no profile edits, no new keys.
+    for method, path in (("GET", "/jobs"), ("GET", "/profile"), ("PUT", "/profile"), ("POST", "/extension/token"), ("POST", "/discovery/scan")):
+        assert hosted.request(method, path, headers=key, json={}).status_code == 401, path
+    # And a session is not a key.
+    assert hosted.get("/extension/fill-data", headers=a).status_code == 401
+    assert hosted.get("/extension/fill-data").status_code == 401
+    assert hosted.get("/extension/fill-data", headers={"Authorization": "Bearer mgx_guess"}).status_code == 401
+
+
+def test_extension_keys_are_replaced_and_revoked(hosted, signing_key):
+    a = as_user(signing_key, "user_a")
+    first = {"Authorization": f"Bearer {hosted.post('/extension/token', headers=a).json()['token']}"}
+    second = {"Authorization": f"Bearer {hosted.post('/extension/token', headers=a).json()['token']}"}
+    assert hosted.get("/extension/fill-data", headers=first).status_code == 401
+    assert hosted.get("/extension/fill-data", headers=second).status_code == 200
+
+    assert hosted.delete("/extension/token", headers=a).status_code == 204
+    assert hosted.get("/extension/fill-data", headers=second).status_code == 401
+    assert hosted.get("/extension/token", headers=a).json()["connected"] is False
+
+
+def test_extension_saves_answers_for_its_own_user(hosted, signing_key, session):
+    from src.api.models import ExtensionToken, LearnedAnswer
+
+    a, b = as_user(signing_key, "user_a"), as_user(signing_key, "user_b")
+    key_b = {"Authorization": f"Bearer {hosted.post('/extension/token', headers=b).json()['token']}"}
+    saved = hosted.post("/extension/learned-answers", headers=key_b, json={"items": [
+        {"question": "What is your notice period?", "answer": "One month"},
+        {"question": "Gender", "answer": "Prefer not to say"},  # protected: never stored
+        {"question": "Empty", "answer": "  "},
+    ]}).json()
+    assert saved == {"saved": 1}
+
+    rows = session.exec(select(LearnedAnswer)).all()
+    assert [(row.user_id, row.question_key, row.answer) for row in rows] == [("user_b", "what is your notice period?", "One month")]
+    assert hosted.get("/learned-answers", headers=a).json() == []
+    assert hosted.get("/extension/fill-data", headers=key_b).json()["learned"] == {"what is your notice period?": "One month"}
+    # Only a hash of the key is stored.
+    stored = session.exec(select(ExtensionToken)).one()
+    assert len(stored.token_hash) == 64 and not stored.token_hash.startswith("mgx_")
+
+
+def test_extension_can_fetch_the_cv(hosted, signing_key):
+    a = as_user(signing_key, "user_a")
+    hosted.post("/profile/cv", headers=a, files={"file": ("cv.pdf", PDF, "application/pdf")})
+    key = {"Authorization": f"Bearer {hosted.post('/extension/token', headers=a).json()['token']}"}
+    response = hosted.get("/extension/cv", headers=key)
+    assert response.status_code == 200 and response.content == PDF
+    assert response.headers["content-type"] == "application/pdf"

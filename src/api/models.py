@@ -135,6 +135,22 @@ class WatchedCompany(SQLModel, table=True):
     added_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
+class ExtensionToken(SQLModel, table=True):
+    """
+    The browser extension's key. Only its SHA-256 is stored; the key itself is
+    shown once, when the user connects the extension. One per user: connecting
+    again replaces it. It opens the /extension/* routes and nothing else.
+    """
+
+    __tablename__ = "extension_tokens"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: str = owner_field()
+    token_hash: str = Field(index=True, unique=True)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    last_used_at: Optional[datetime] = None
+
+
 class SourceCache(SQLModel, table=True):
     """Recent answers from public job feeds, shared by all users so each feed is called sparingly."""
 

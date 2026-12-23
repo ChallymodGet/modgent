@@ -1,0 +1,383 @@
+/*
+ * ModGent form filler. Injected into an application page (every frame) when
+ * the user clicks "Fill this page". It fills what it knows, outlines the
+ * required fields it couldn't answer, and stops. It never clicks a button and
+ * never submits: the user reviews the form and clicks Submit.
+ *
+ * The matching rules mirror src/Agent/form_filler.py so the extension and the
+ * local agent answer the same questions the same way, and share remembered
+ * answers by the same question key. extension/field-cases.json is checked
+ * against both.
+ */
+(function () {
+  'use strict';
+
+  // --- Matching rules (pure, ported from form_filler.py) ---
+
+  const collapse = (value) => String(value || '').replace(/\s+/g, ' ').trim();
+  const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const hasWord = (text, ...words) => words.some((word) => new RegExp(`\\b${escapeRe(word)}\\b`).test(text));
+
+  const PROTECTED = [
+    'race', 'ethnicity', 'ethnic', 'gender', 'sex assigned', 'sexual orientation', 'disability', 'veteran',
+    'pronoun', 'demographic', 'self-identif', 'national origin', 'voluntary',
+  ];
+  const isProtected = (fieldText) => PROTECTED.some((keyword) => fieldText.toLowerCase().includes(keyword));
+
+  const UPLOAD_CV = '__UPLOAD_CV__';
+
+  function matchFieldToValue(fieldText, contact) {
+    const text = fieldText.replace(/_/g, ' ').replace(/-/g, ' ');
+    if (isProtected(text)) return null;
+    if (text.includes('resume') || hasWord(text, 'cv')) return UPLOAD_CV;
+    if (text.includes('email')) return contact.email || null;
+    // Whole words only: "tell" contains "tel".
+    if (hasWord(text, 'phone', 'mobile', 'telephone', 'tel')) return contact.phone || null;
+    if (text.includes('linkedin')) return contact.linkedin_url || null;
+    if (text.includes('portfolio') || text.includes('website') || text.includes('behance')) return contact.portfolio_url || null;
+    const parts = collapse(contact.name).split(' ').filter(Boolean);
+    if (text.includes('first name') || text.includes('firstname')) return parts[0] || null;
+    if (text.includes('last name') || text.includes('lastname')) return parts.length > 1 ? parts[parts.length - 1] : null;
+    if (text.includes('full name') || text.trim() === 'name') return contact.name || null;
+    if (hasWord(text, 'country')) return contact.country || null;
+    // Whole words: "relocation" contains "location", "statement" contains "state".
+    if (hasWord(text, 'location', 'city', 'state', 'province', 'region')) return contact.location || null;
+    return null;
+  }
+
+  const YEARS_OF_EXPERIENCE = /\byears?\b.*\bexp|\bexp\w*\b.*\byears?\b|\bhow many years\b/;
+
+  function matchRecurring(fieldText, recurring) {
+    if (!recurring) return null;
+    const pick = (key) => recurring[key] || null;
+    if (fieldText.includes('work eligib') || fieldText.includes('authorized to work') || fieldText.includes('legally eligible')) return pick('work_authorization');
+    if (fieldText.includes('sponsorship') || fieldText.includes('sponsor')) return pick('sponsorship_required');
+    if (fieldText.includes('how did you hear') || fieldText.includes('how did you find')) return pick('how_heard');
+    if (fieldText.includes('non-compete') || fieldText.includes('noncompete')) return pick('non_compete');
+    if (fieldText.includes('relocate') || fieldText.includes('relocation')) return pick('willing_to_relocate');
+    if (YEARS_OF_EXPERIENCE.test(fieldText)) return pick('years_experience');
+    if (fieldText.includes('salary') || fieldText.includes('compensation')) return pick('salary_expectation');
+    return null;
+  }
+
+  const questionKey = (text) => collapse(text).toLowerCase().slice(0, 400);
+
+  function findLearned(fieldText, learned) {
+    if (!fieldText || isProtected(fieldText) || !learned) return null;
+    const key = questionKey(fieldText);
+    if (Object.prototype.hasOwnProperty.call(learned, key)) return learned[key];
+    for (const [stored, answer] of Object.entries(learned)) {
+      if (stored.length < 12 || key.length < 12) continue;
+      if (stored.includes(key) || key.includes(stored)) return answer;
+    }
+    return null;
+  }
+
+  /** Contact details, then the saved logistics answers, then anything the user taught the agent. */
+  function desiredValue(fieldText, data) {
+    if (isProtected(fieldText)) return null;
+    const value = matchFieldToValue(fieldText, data.contact || {});
+    if (value && value !== UPLOAD_CV) return value;
+    return matchRecurring(fieldText, data.recurring_answers) || findLearned(fieldText, data.learned);
+  }
+
+  /** Joins the clues about a field, dropping repeats and clues already inside a longer one. */
+  function mergeIdentifiers(identifiers) {
+    const parts = [];
+    for (const text of identifiers) {
+      const cleaned = collapse(text).toLowerCase();
+      if (cleaned && !parts.includes(cleaned)) parts.push(cleaned);
+    }
+    return parts.filter((part) => !parts.some((other) => part !== other && other.includes(part))).join(' ');
+  }
+
+  // --- Reading the page ---
+
+  const textOf = (node) => collapse(node ? (node.innerText !== undefined ? node.innerText : node.textContent) : '');
+
+  function visible(el) {
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    // Tests run without layout and set this flag; real pages always have client rects for shown elements.
+    return el.getClientRects().length > 0 || globalThis.__MODGENT_NO_LAYOUT__ === true;
+  }
+
+  function labelFor(el) {
+    const id = el.getAttribute('id');
+    if (!id) return null;
+    return el.ownerDocument.querySelector(`label[for="${CSS.escape(id)}"]`);
+  }
+
+  function labelledBy(el) {
+    const ids = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+    return ids.map((id) => textOf(el.ownerDocument.getElementById(id))).filter(Boolean).join(' ');
+  }
+
+  /** What a field asks for, from the same clues the local agent reads. */
+  function fieldIdentifier(el) {
+    const clues = [];
+    for (const attr of ['placeholder', 'aria-label', 'name', 'id']) {
+      const value = el.getAttribute(attr);
+      if (value) clues.push(value);
+    }
+    const label = labelFor(el) || el.closest('label');
+    if (label) clues.push(textOf(label));
+    const labelled = labelledBy(el);
+    if (labelled) clues.push(labelled);
+    if (el.previousElementSibling) clues.push(textOf(el.previousElementSibling));
+    const parentText = textOf(el.parentElement);
+    if (parentText && parentText.length <= 240) clues.push(parentText);
+    for (const attr of ['data-label', 'data-field', 'data-name']) {
+      const value = el.getAttribute(attr);
+      if (value) clues.push(value);
+    }
+    return mergeIdentifiers(clues);
+  }
+
+  function radioQuestion(radio) {
+    const legend = radio.closest('fieldset') && radio.closest('fieldset').querySelector('legend');
+    const legendText = textOf(legend);
+    if (legendText) return legendText;
+    const group = radio.closest('[role="radiogroup"]');
+    if (group) {
+      const text = group.getAttribute('aria-label') || labelledBy(group);
+      if (text) return collapse(text);
+    }
+    return labelledBy(radio) || fieldIdentifier(radio);
+  }
+
+  function optionLabel(input) {
+    const label = labelFor(input) || input.closest('label');
+    return textOf(label) || textOf(input.parentElement) || collapse(input.value);
+  }
+
+  const TEXT_TYPES = new Set(['', 'text', 'email', 'tel', 'url', 'number']);
+  const isTextField = (el) =>
+    el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && TEXT_TYPES.has((el.getAttribute('type') || '').toLowerCase()));
+  // A typed-in dropdown widget (react-select and similar): picking from it needs the user.
+  const isWidget = (el) => el.getAttribute('role') === 'combobox' || !!el.getAttribute('aria-autocomplete');
+
+  function looksRequired(el) {
+    if (el.required || el.getAttribute('aria-required') === 'true') return true;
+    const label = labelFor(el) || el.closest('label');
+    if (label && /\*\s*$/.test(textOf(label))) return true;
+    const legend = el.closest('fieldset') && el.closest('fieldset').querySelector('legend');
+    return !!legend && /\*\s*$/.test(textOf(legend));
+  }
+
+  const isPlaceholderOption = (option) => !option || !option.value || /^select(\s+an option|\.{3})?$/i.test(collapse(option.text));
+
+  // --- Writing to the page ---
+
+  /** Sets a value the way typing would, so React and similar frameworks see it. */
+  function setValue(el, value) {
+    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+    setter.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function chooseOption(select, desired) {
+    const wanted = collapse(desired).toLowerCase();
+    if (!wanted) return false;
+    const options = [...select.options].filter((option) => collapse(option.text));
+    const match =
+      options.find((option) => collapse(option.text).toLowerCase() === wanted) ||
+      options.find((option) => collapse(option.text).toLowerCase().startsWith(wanted));
+    if (!match) return false;
+    select.value = match.value;
+    select.dispatchEvent(new Event('input', { bubbles: true }));
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  }
+
+  function checkRadio(radio) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked').set;
+    setter.call(radio, true);
+    radio.dispatchEvent(new Event('input', { bubbles: true }));
+    radio.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function attachFile(input, file) {
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    input.files = transfer.files;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function cvFile(cv) {
+    if (!cv || !cv.base64) return null;
+    const bytes = Uint8Array.from(atob(cv.base64), (char) => char.charCodeAt(0));
+    return new File([bytes], cv.name || 'CV.pdf', { type: 'application/pdf' });
+  }
+
+  const MARK = 'data-modgent';
+  const STYLE = { filled: '2px solid #16a34a', 'needs-you': '2px solid #7C3AED' };
+
+  function mark(el, kind, value) {
+    el.setAttribute(MARK, kind);
+    if (value !== undefined) el.setAttribute(`${MARK}-value`, value);
+    el.style.outline = STYLE[kind];
+    el.style.outlineOffset = '2px';
+  }
+
+  function clearMarks(root) {
+    root.querySelectorAll(`[${MARK}]`).forEach((el) => {
+      el.removeAttribute(MARK);
+      el.removeAttribute(`${MARK}-value`);
+      el.style.outline = '';
+      el.style.outlineOffset = '';
+    });
+  }
+
+  function radioGroups(root) {
+    const groups = new Map();
+    root.querySelectorAll('input[type="radio"]').forEach((radio, index) => {
+      if (!visible(radio) && !visible(radio.parentElement || radio)) return;
+      const name = radio.name || `radio-${index}`;
+      if (!groups.has(name)) groups.set(name, []);
+      groups.get(name).push(radio);
+    });
+    return [...groups.values()];
+  }
+
+  /** Runs fn on each item; one odd field must not stop the rest of the form. */
+  function eachSafely(items, fn) {
+    for (const item of items) {
+      try {
+        fn(item);
+      } catch (error) {
+        console.warn('ModGent skipped a field:', error);
+      }
+    }
+  }
+
+  // --- The two actions ---
+
+  /**
+   * Fills empty fields from `data` (contact, recurring_answers, learned, cv) and
+   * outlines required fields still blank. Returns what it did, for the popup.
+   */
+  function fill(data, root = document) {
+    clearMarks(root);
+    const filled = [];
+    const needsYou = [];
+    const note = (list, question) => {
+      const text = collapse(question).slice(0, 120);
+      if (text && !list.includes(text)) list.push(text);
+    };
+    const file = cvFile(data.cv);
+
+    eachSafely(root.querySelectorAll('input, textarea'), (el) => {
+      if (!isTextField(el) || el.disabled || el.readOnly || !visible(el)) return;
+      const question = fieldIdentifier(el);
+      if (isWidget(el)) {
+        if (looksRequired(el)) {
+          mark(el, 'needs-you');
+          note(needsYou, question);
+        }
+        return;
+      }
+      if (collapse(el.value)) return; // Never overwrite what's there.
+      const value = question ? desiredValue(question, data) : null;
+      if (value) {
+        setValue(el, value);
+        mark(el, 'filled', value);
+        note(filled, question);
+      } else if (looksRequired(el)) {
+        mark(el, 'needs-you');
+        note(needsYou, question);
+      }
+    });
+
+    eachSafely(root.querySelectorAll('input[type="file"]'), (el) => {
+      if (el.disabled || (el.files && el.files.length)) return;
+      const question = fieldIdentifier(el);
+      if (matchFieldToValue(question, data.contact || {}) !== UPLOAD_CV) return;
+      if (file) {
+        attachFile(el, file);
+        mark(el.closest('label, div') || el, 'filled', file.name);
+        note(filled, `${question} (CV attached)`);
+      } else {
+        note(needsYou, `${question} (no CV uploaded in ModGent)`);
+      }
+    });
+
+    eachSafely(root.querySelectorAll('select'), (el) => {
+      if (el.disabled || !visible(el)) return;
+      if (!isPlaceholderOption(el.options[el.selectedIndex])) return;
+      const question = fieldIdentifier(el);
+      const value = question ? desiredValue(question, data) : null;
+      if (value && chooseOption(el, value)) {
+        mark(el, 'filled', collapse(el.options[el.selectedIndex].text));
+        note(filled, question);
+      } else if (looksRequired(el)) {
+        mark(el, 'needs-you');
+        note(needsYou, question);
+      }
+    });
+
+    eachSafely(radioGroups(root), (radios) => {
+      if (radios.some((radio) => radio.checked)) return;
+      const question = radioQuestion(radios[0]);
+      const value = question ? desiredValue(question.toLowerCase(), data) : null;
+      const wanted = collapse(value).toLowerCase();
+      const match = wanted && radios.find((radio) => optionLabel(radio).toLowerCase() === wanted);
+      if (match) {
+        checkRadio(match);
+        mark(match.closest('fieldset, [role="radiogroup"]') || match, 'filled', optionLabel(match));
+        note(filled, question);
+      } else if (radios.some(looksRequired)) {
+        mark(radios[0].closest('fieldset, [role="radiogroup"]') || radios[0], 'needs-you');
+        note(needsYou, question);
+      }
+    });
+
+    return { filled, needsYou, frame: location.hostname };
+  }
+
+  /**
+   * Answers the user typed or chose where the filler had none. These become
+   * remembered answers, keyed like the local agent's. Protected questions,
+   * values the filler set, and contact details are left out.
+   */
+  function harvest(data, root = document) {
+    const items = [];
+    const add = (question, answer) => {
+      const q = collapse(question);
+      const a = collapse(answer);
+      if (!q || !a || q.length < 3 || isProtected(q.toLowerCase())) return;
+      if (desiredValue(q.toLowerCase(), data)) return;
+      if (matchFieldToValue(q.toLowerCase(), data.contact || {})) return;
+      if (!items.some((item) => questionKey(item.question) === questionKey(q))) items.push({ question: q, answer: a });
+    };
+    const setByUs = (el, value) => el.getAttribute(`${MARK}-value`) === value;
+
+    root.querySelectorAll('input, textarea').forEach((el) => {
+      if (!isTextField(el) || isWidget(el) || !visible(el)) return;
+      const value = collapse(el.value);
+      if (value && !setByUs(el, value)) add(fieldIdentifier(el), value);
+    });
+    root.querySelectorAll('select').forEach((el) => {
+      if (!visible(el) || isPlaceholderOption(el.options[el.selectedIndex])) return;
+      const value = collapse(el.options[el.selectedIndex].text);
+      if (!setByUs(el, value)) add(fieldIdentifier(el), value);
+    });
+    radioGroups(root).forEach((radios) => {
+      const checked = radios.find((radio) => radio.checked);
+      if (!checked) return;
+      const holder = checked.closest('fieldset, [role="radiogroup"]') || checked;
+      const value = optionLabel(checked);
+      if (!setByUs(holder, value)) add(radioQuestion(radios[0]), value);
+    });
+    return items;
+  }
+
+  globalThis.ModGentFiller = {
+    fill,
+    harvest,
+    rules: { isProtected, matchFieldToValue, matchRecurring, findLearned, desiredValue, questionKey, mergeIdentifiers, UPLOAD_CV },
+  };
+})();

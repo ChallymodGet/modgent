@@ -90,6 +90,7 @@ def is_protected_field(field_text: str) -> bool:
         "sexual orientation", "disability", "veteran", "pronoun",
         "demographic", "self-identif", "national origin", "voluntary"
     ]
+    field_text = field_text.lower()
     for keyword in protected_keywords:
         if keyword in field_text:
             return True

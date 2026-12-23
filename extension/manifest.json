@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "ModGent",
+  "version": "0.1.0",
+  "description": "Fills job applications from your ModGent profile. It never submits: you review the form and click Submit.",
+  "icons": { "16": "icons/icon-16.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png" },
+  "action": {
+    "default_title": "ModGent",
+    "default_popup": "popup.html",
+    "default_icon": { "16": "icons/icon-16.png", "48": "icons/icon-48.png" }
+  },
+  "background": { "service_worker": "background.js" },
+  "permissions": ["storage", "activeTab", "scripting"],
+  "host_permissions": [
+    "https://modgent.vercel.app/*",
+    "http://localhost:5173/*",
+    "http://localhost:8000/*",
+    "http://127.0.0.1:8000/*",
+    "https://*.greenhouse.io/*",
+    "https://*.lever.co/*",
+    "https://*.ashbyhq.com/*",
+    "https://*.workable.com/*",
+    "https://*.smartrecruiters.com/*",
+    "https://*.recruitee.com/*",
+    "https://*.pinpointhq.com/*",
+    "https://*.personio.de/*",
+    "https://*.personio.com/*",
+    "https://*.rippling.com/*",
+    "https://*.breezy.hr/*",
+    "https://*.myworkdayjobs.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://modgent.vercel.app/*", "http://localhost:5173/*", "http://localhost:8000/*", "http://127.0.0.1:8000/*"],
+      "js": ["connect.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

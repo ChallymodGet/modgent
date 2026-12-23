@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>ModGent</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header>
+      <img src="icons/icon-48.png" alt="" width="20" height="20" />
+      <h1>ModGent</h1>
+      <span id="status" class="status">Checking…</span>
+    </header>
+
+    <section id="disconnected" hidden>
+      <p>Connect the extension to your ModGent account first.</p>
+      <ol>
+        <li>Open ModGent and sign in.</li>
+        <li>Go to <strong>Profile</strong> and click <strong>Connect extension</strong>.</li>
+      </ol>
+      <button id="open-app" class="secondary" type="button">Open ModGent</button>
+    </section>
+
+    <section id="connected" hidden>
+      <p class="hint">Open a job application, then fill it from your profile. You review it and click Submit yourself.</p>
+      <button id="fill" class="primary" type="button">Fill this page</button>
+      <button id="harvest" class="secondary" type="button">Save my answers</button>
+      <p class="hint small">After you answer the fields outlined in purple, save your answers so the next application is filled with them too.</p>
+    </section>
+
+    <section id="result" hidden aria-live="polite"></section>
+
+    <footer>
+      <button id="open-app-footer" class="link" type="button">Open ModGent</button>
+    </footer>
+    <script src="popup.js"></script>
+  </body>
+</html>

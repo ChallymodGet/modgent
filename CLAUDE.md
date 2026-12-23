@@ -53,6 +53,7 @@ src/api/
   automation.py # Discovery/apply/continue/answers + background tasks (local only)
   discovery.py  # Watched companies + job-board API scans (both modes, user-scoped)
   scheduled.py  # Daily scan for every ready user (Vercel Schedules)
+  extension.py  # Browser-extension keys (mgx_, hashed) + fill-data/cv/learned-answers
   auth.py       # current_user: "local", or a verified JWT's sub in hosted mode
   storage.py    # CV storage: local folder or private Vercel Blob
   models.py     # SQLModel tables (user_id on each), add-only migrate(), save_job
@@ -79,6 +80,9 @@ frontend/src/
   hooks/                  # useAgent (jobs, profile, automation, review), useDateSelection, useTheme
   utils/                  # api, jobs (status actions/grouping), tasks, review, dates
   types.ts                # API shapes shared by every component
+
+extension/              # MV3 Chrome/Edge extension: fills applications in the user's browser, never submits.
+                        # filler.js ports form_filler's rules; field-cases.json keeps both in step (tests/test_field_parity.py)
 
 jobs.db                 # Local SQLite (gitignored)
 browser_profile/        # Edge user data (gitignored)

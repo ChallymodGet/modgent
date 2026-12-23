@@ -23,6 +23,7 @@ from sqlmodel import Session, select
 
 from src.Agent.form_filler import load_learned_map, remember_answer
 from src.api.auth import current_user
+from src.api import limits
 from src.api.config import settings
 from src.api.models import LOCAL_USER, ExtensionToken, engine, get_or_create_profile, get_session
 from src.api.storage import cv_store
@@ -95,6 +96,7 @@ def token_status(session: Session = Depends(get_session), user: str = Depends(cu
 @router.post("/extension/token", response_model=NewToken, status_code=201)
 def create_token(session: Session = Depends(get_session), user: str = Depends(current_user)):
     """A new extension key, shown only in this answer. Any older key stops working."""
+    limits.check(session, user, limits.EXTENSION_TOKEN)
     for row in _user_tokens(session, user):
         session.delete(row)
     token = TOKEN_PREFIX + secrets.token_urlsafe(32)

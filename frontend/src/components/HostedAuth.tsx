@@ -18,6 +18,9 @@ export function HostedAuth({ publishableKey, children }: { publishableKey: strin
           <div className="flex flex-col items-center gap-6">
             <img src="/Logos/Icon%20mark.svg" alt="" className="h-10 w-10" />
             <SignIn routing="hash" />
+            <a href="/privacy.html" className="text-xs text-ink-faint underline hover:text-ink">
+              Privacy
+            </a>
           </div>
         </div>
       </Show>

@@ -9,6 +9,7 @@ roles with the same scorer the browser discovery uses, and saves the jobs at
 or above their minimum match score.
 """
 import json
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
@@ -22,6 +23,7 @@ from src.Agent import job_sources
 from src.Agent.job_scorer import score_job
 from src.Agent.parse_cv import build_skills_from_cv
 from src.Agent.pipeline import filter_jobs_by_score
+from src.api import limits
 from src.api.auth import current_user
 from src.api.models import (
     Profile,
@@ -134,12 +136,32 @@ def scan_for_user(session: Session, user_id: str) -> Task:
     return task
 
 
-def scan_all_users() -> Dict[str, str]:
-    """The scheduled scan: every user who has uploaded a CV and set target roles."""
+# A function run may last 300 s. Stop starting scans well before that; a scan
+# takes about 10-15 s, and whoever is left goes first tomorrow.
+SCHEDULED_SCAN_SECONDS = 240
+
+
+def scan_all_users(time_budget: float = SCHEDULED_SCAN_SECONDS, clock=time.monotonic) -> Dict[str, str]:
+    """
+    The scheduled scan: every user who has uploaded a CV and set target roles,
+    longest-unscanned first, until the time budget runs out.
+    """
+    started = clock()
     results = {}
     with Session(engine) as session:
         profiles = session.exec(select(Profile).where(Profile.cv_path != "", Profile.target_roles != "")).all()
-        for profile in profiles:
+        last_scan = dict(
+            session.exec(
+                select(Task.user_id, sa.func.max(Task.created_at)).where(Task.task_type == "discovery").group_by(Task.user_id)
+            ).all()
+        )
+        never = datetime.min
+        profiles.sort(key=lambda profile: (last_scan.get(profile.user_id) or never).replace(tzinfo=None))
+        for index, profile in enumerate(profiles):
+            if clock() - started > time_budget:
+                for waiting in profiles[index:]:
+                    results[waiting.user_id] = "skipped: out of time, first in line next run"
+                break
             task = scan_for_user(session, profile.user_id)
             results[profile.user_id] = f"{task.status}: {task.result}"
     return results
@@ -216,6 +238,7 @@ def add_company(body: CompanyIn, session: Session = Depends(get_session), user: 
     if len(session.exec(owned).all()) >= MAX_COMPANIES:
         raise HTTPException(status_code=422, detail=f"You can follow up to {MAX_COMPANIES} companies. Remove one first.")
 
+    limits.check(session, user, limits.ADD_COMPANY)  # each check reads the board
     profile = get_or_create_profile(session, user)
     try:
         jobs = job_sources.fetch_board(provider, slug, target_roles(profile))
@@ -243,4 +266,5 @@ def remove_company(company_id: int, session: Session = Depends(get_session), use
 @router.post("/discovery/scan", response_model=Task)
 def scan_now(session: Session = Depends(get_session), user: str = Depends(current_user)):
     """Scans the user's companies and the search feeds now, and returns the finished task."""
+    limits.check(session, user, limits.SCAN)
     return scan_for_user(session, user)

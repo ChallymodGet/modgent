@@ -9,6 +9,7 @@ import { Input } from '../components/ui/Input';
 import { FormCard, LoadingState, SectionHeader } from '../components/ui/Surface';
 import { CompaniesCard } from '../components/CompaniesCard';
 import { ExtensionCard } from '../components/ExtensionCard';
+import { DataCard } from '../components/DataCard';
 
 type InputAttrs = Omit<React.ComponentProps<typeof Input>, 'value' | 'onChange' | 'label'>;
 interface FieldSpec<K extends string> extends InputAttrs {
@@ -55,7 +56,7 @@ function FieldGrid<K extends string>({ fields, values, onChange }: { fields: Fie
   );
 }
 
-export function ProfileView() {
+export function ProfileView({ hosted = false }: { hosted?: boolean }) {
   const { profile, isLoading, updateProfile, uploadCv } = useProfile();
   const [form, setForm] = useState<Profile | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -137,6 +138,8 @@ export function ProfileView() {
       <CompaniesCard />
 
       <ExtensionCard />
+
+      <DataCard hosted={hosted} />
 
       <FormCard title="Answers that repeat">
         <FieldGrid fields={RECURRING_FIELDS} values={form.recurring_answers} onChange={setRecurring} />

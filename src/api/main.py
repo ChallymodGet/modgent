@@ -4,7 +4,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from src.api import core, discovery, drafts, extension
+from src.api import account, core, discovery, drafts, extension
 from src.api.config import settings
 from src.api.models import init_db, mark_interrupted_tasks
 
@@ -38,6 +38,7 @@ app.include_router(core.router)
 app.include_router(discovery.router)
 app.include_router(extension.router)
 app.include_router(drafts.router)
+app.include_router(account.router)
 if settings.automation_enabled:
     from src.api import automation
 

@@ -155,7 +155,7 @@ export default function MainLayout({ config, account }: { config: AppConfig; acc
             />
           )}
           {activeTab === 'jobs' && <JobsView jobs={jobs} isLoading={jobsLoading} actions={jobActions} />}
-          {activeTab === 'profile' && <ProfileView />}
+          {activeTab === 'profile' && <ProfileView hosted={config.mode === 'hosted'} />}
           {activeTab === 'logs' && <LedgerView tasks={taskList} />}
         </div>
 

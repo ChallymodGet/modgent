@@ -57,6 +57,7 @@ async def app_config():
         "mode": settings.app_mode,
         "automation": settings.automation_enabled,
         "auth": {"publishable_key": settings.auth_publishable_key} if settings.app_mode == "hosted" else None,
+        "privacy_contact": settings.privacy_contact,
     }
 
 

@@ -20,11 +20,13 @@ from pydantic import BaseModel
 from sqlmodel import Session, select
 
 from src.Agent import job_sources
+from src.Agent.places import location_fits, split_places
 from src.Agent.job_scorer import score_job
 from src.Agent.parse_cv import build_skills_from_cv
 from src.Agent.pipeline import filter_jobs_by_score
 from src.api import limits
 from src.api.auth import current_user
+from src.api.config import settings
 from src.api.models import (
     Profile,
     SourceCache,
@@ -92,9 +94,25 @@ def watched_boards(session: Session, user_id: str) -> List[Tuple[str, str]]:
     return [(row.provider, row.slug) for row in rows]
 
 
-def fetch_source_jobs(session: Session, user_id: str, roles: List[str]) -> Tuple[List[dict], Dict[str, str]]:
-    """Jobs from the user's watched companies and every search feed, plus a status per source."""
-    return job_sources.fetch_all(watched_boards(session, user_id), roles, cache=DbCache())
+def search_for(profile: Profile) -> job_sources.Search:
+    return job_sources.Search(
+        roles=target_roles(profile),
+        places=split_places(profile.scan_locations),
+        keys=settings.feed_keys,
+        home=profile.country,
+    )
+
+
+def fetch_source_jobs(session: Session, profile: Profile) -> Tuple[List[dict], Dict[str, str], int]:
+    """
+    Jobs from the user's watched companies and the search feeds that can run,
+    a status per source, and how many jobs were dropped for being outside the
+    user's scan locations.
+    """
+    search = search_for(profile)
+    jobs, status = job_sources.fetch_all(watched_boards(session, profile.user_id), search, cache=DbCache())
+    kept = [job for job in jobs if location_fits(job["location"], search.places)]
+    return kept, status, len(jobs) - len(kept)
 
 
 def score_and_save(jobs: List[dict], roles: List[str], skills: List[str], minimum: int, user_id: str) -> Tuple[int, int]:
@@ -115,12 +133,14 @@ def scan_for_user(session: Session, user_id: str) -> Task:
         check_ready(profile)
         roles = target_roles(profile)
         skills = cv_skills(profile)
-        jobs, status = fetch_source_jobs(session, user_id, roles)
+        jobs, status, elsewhere = fetch_source_jobs(session, profile)
         qualifying, saved = score_and_save(jobs, roles, skills, profile.min_match_score, user_id)
         failed = [name for name, state in status.items() if not state.endswith(" jobs")]
         task.status = "completed"
         task.result = (
-            f"Read {len(status)} source(s) and found {len(jobs)} job(s). {qualifying} met your "
+            f"Read {len(status)} source(s) and found {len(jobs)} job(s)"
+            + (f" in your locations ({elsewhere} elsewhere skipped)" if elsewhere else "")
+            + f". {qualifying} met your "
             f"{profile.min_match_score}% match threshold; {saved} are new."
             + (f" Could not read: {', '.join(failed)}." if failed else "")
         )
@@ -206,10 +226,10 @@ def _company_out(row: WatchedCompany, open_jobs: Optional[int] = None) -> Compan
 
 @router.get("/discovery/sources", response_model=SourcesOut)
 def list_sources():
-    """The careers-page systems a company can be added from, and the search feeds every scan reads."""
+    """The careers-page systems a company can be added from, and the search feeds scans read (keyed ones once their key is set)."""
     return SourcesOut(
         boards=[SourceInfo(key=b.key, label=b.label, example=b.example) for b in job_sources.BOARDS.values()],
-        feeds=[SourceInfo(key=f.key, label=f.label) for f in job_sources.FEEDS.values()],
+        feeds=[SourceInfo(key=f.key, label=f.label) for f in job_sources.ready_feeds(settings.feed_keys)],
     )
 
 

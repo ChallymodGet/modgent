@@ -148,6 +148,9 @@
     let name = candidates.find(Boolean) || fieldIdentifier(el);
     // An upload's own label is often just its button ("Attach"); the field's name is in a heading above.
     if (el.type === 'file' && /^(attach|upload|browse|choose)\b/i.test(name)) {
+      const group = el.closest('[role="group"]');
+      const groupName = group && labelledBy(group);
+      if (groupName) return groupName.replace(/\s*\*\s*$/, '');
       for (let node = el.parentElement, depth = 0; node && depth < 6; node = node.parentElement, depth += 1) {
         const heading = textOf(node.previousElementSibling);
         if (heading && heading.length <= 120) {
@@ -230,6 +233,22 @@
     input.files = transfer.files;
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  // A file the site already holds for this upload, e.g. the resume from the
+  // applicant's profile on the job site: its name is shown beside the input.
+  // Keep in step with ATTACHED_FILE_JS in src/Agent/form_filler.py.
+  const FILE_NAME = /\S\.(?:pdf|docx?|rtf|txt|odt|pages)\b/i;
+  function attachedFileName(input) {
+    const group = input.closest('[role="group"], fieldset, .file-upload, .field');
+    if (!group) return '';
+    for (const node of group.querySelectorAll('*')) {
+      // Only text-holding leaves, and not the "Accepted file types: pdf, doc" hint.
+      if (node.children.length || /filetype|accept/i.test(node.className || '')) continue;
+      const text = collapse(node.textContent || '');
+      if (text.length <= 120 && FILE_NAME.test(text)) return text;
+    }
+    return '';
   }
 
   function cvFile(cv) {
@@ -402,7 +421,10 @@
       if (el.disabled || (el.files && el.files.length)) return;
       const question = fieldIdentifier(el);
       if (matchFieldToValue(question, data.contact || {}) !== UPLOAD_CV) return;
-      if (file) {
+      const existing = attachedFileName(el);
+      if (existing) {
+        note(filled, `${displayName(el)} (kept ${existing})`);
+      } else if (file) {
         attachFile(el, file);
         mark(el.closest('label, div') || el, 'filled', file.name);
         note(filled, `${displayName(el)} (CV attached)`);

@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     location: str = ""
     country: str = ""
     job_search_location: str = "United States"
+    scan_locations: str = ""
     target_roles: str = "Product Designer"
     min_match_score: int = 40
 
@@ -95,6 +96,23 @@ class Settings(BaseSettings):
     ai_gateway_url: str = "https://ai-gateway.vercel.sh/v1/chat/completions"
     # Optional. Without it, a Vercel deployment authenticates with its OIDC token.
     ai_gateway_api_key: str = ""
+
+    # --- Job feeds that need a free API key ---
+    # Each feed is skipped until its keys are set. Sign-up links: docs/hosting.md.
+    adzuna_app_id: str = ""
+    adzuna_app_key: str = ""
+    jooble_api_key: str = ""
+    reed_api_key: str = ""
+
+    # --- Privacy notice ---
+    # The address shown on /privacy.html for questions about personal data. Empty hides the line.
+    privacy_contact: str = ""
+
+    @property
+    def feed_keys(self) -> Dict[str, str]:
+        """The job-feed API keys that are set, by setting name."""
+        names = ("adzuna_app_id", "adzuna_app_key", "jooble_api_key", "reed_api_key")
+        return {name: getattr(self, name) for name in names if getattr(self, name)}
 
     @property
     def automation_enabled(self) -> bool:

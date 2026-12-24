@@ -50,6 +50,7 @@ export interface Profile {
   location: string;
   country: string;
   job_search_location: string;
+  scan_locations: string;
   target_roles: string;
   min_match_score: number | string;
   recurring_answers: Record<string, string>;

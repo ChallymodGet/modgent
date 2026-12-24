@@ -14,7 +14,7 @@ def web(monkeypatch):
     answers = {}
     calls = []
 
-    def fake_json(url, *, method="GET", body=None):
+    def fake_json(url, *, method="GET", body=None, auth=None):
         calls.append((method, url, body))
         if url not in answers:
             raise js.SourceError("No job board was found at that address.")
@@ -237,9 +237,9 @@ def test_feeds_keep_fitting_titles_and_use_the_cache(web):
         {"id": "2", "position": "Backend Engineer", "company": "Acme", "url": "https://remoteok.com/2"},
     ]
     cache = MemoryCache()
-    first = js.fetch_feed("remoteok", ROLES, cache)
+    first = js.fetch_feed("remoteok", js.Search(ROLES), cache)
     web.pop("https://remoteok.com/api")  # A second read must come from the cache.
-    second = js.fetch_feed("remoteok", ROLES, cache)
+    second = js.fetch_feed("remoteok", js.Search(ROLES), cache)
     assert [job["title"] for job in first] == ["Product Designer"] == [job["title"] for job in second]
     assert first[0]["location"] == "Remote" and first[0]["source"] == "RemoteOK"
     assert json.loads(cache.rows["https://remoteok.com/api"])[0] == {"legal": "terms of use"}
@@ -249,13 +249,74 @@ def test_fetch_all_dedupes_and_reports_each_source(web, monkeypatch):
     monkeypatch.setattr(js, "fetch_board", lambda key, slug, roles: [
         js.make_job("greenhouse", "Greenhouse", 1, "Product Designer", "Acme", "Remote", "u", "board copy"),
     ])
-    monkeypatch.setattr(js, "fetch_feed", lambda key, roles, cache=None: {
+    monkeypatch.setattr(js, "fetch_feed", lambda key, search, cache=None: {
         "remoteok": [js.make_job("remoteok", "RemoteOK", 5, "Product  designer", "ACME", "Remote", "u", "feed copy")],
         "himalayas": [js.make_job("himalayas", "Himalayas", 6, "Product Designer", "Other Co", "Remote", "u", "d")],
     }.get(key) or (_ for _ in ()).throw(RuntimeError("format changed")))
 
-    jobs, status = js.fetch_all([("greenhouse", "acme"), ("nope", "x")], ROLES, feeds=["remoteok", "himalayas", "jobicy"])
+    jobs, status = js.fetch_all([("greenhouse", "acme"), ("nope", "x")], js.Search(ROLES), feeds=["remoteok", "himalayas", "jobicy"])
     assert [(job["source"], job["company"]) for job in jobs] == [("Greenhouse", "Acme"), ("Himalayas", "Other Co")]
     assert status["Greenhouse: acme"] == "1 jobs" and status["RemoteOK"] == "1 jobs"
     assert status["Jobicy"].startswith("Could not read this source")
     assert not any(name.startswith("nope") for name in status)
+
+
+# --- Feeds that need a key ---
+
+KEYS = {"adzuna_app_id": "id1", "adzuna_app_key": "secret1", "jooble_api_key": "secret2", "reed_api_key": "secret3"}
+
+
+def test_keyed_feeds_run_only_when_their_keys_are_set():
+    assert {f.key for f in js.ready_feeds({})}.isdisjoint({"adzuna", "jooble", "reed"})
+    assert {"adzuna", "jooble", "reed"} <= {f.key for f in js.ready_feeds(KEYS)}
+    assert "adzuna" not in {f.key for f in js.ready_feeds({"adzuna_app_id": "id1"})}  # both keys needed
+
+
+def test_adzuna_searches_each_country_and_keeps_keys_out_of_the_cache(web):
+    base = "https://api.adzuna.com/v1/api/jobs/{}/search/1?app_id=id1&app_key=secret1&what_phrase=Product%20Designer&results_per_page=50&content-type=application/json"
+    web[base.format("ca")] = {"results": [{"id": "9", "title": "<strong>Product</strong> Designer", "company": {"display_name": "Maple"},
+                                           "location": {"display_name": "Toronto, Ontario"}, "redirect_url": "https://adzuna/9", "description": "Design"}]}
+    web[base.format("gb")] = {"results": []}
+    cache = MemoryCache()
+    jobs = js.fetch_feed("adzuna", js.Search(ROLES, ["Canada", "UK", "Remote"], KEYS), cache)
+    assert [(j["title"], j["company"], j["location"], j["source"]) for j in jobs] == [("Product Designer", "Maple", "Toronto, Ontario", "Adzuna")]
+    assert not any("secret" in key for key in cache.rows)
+
+
+def test_adzuna_needs_a_country():
+    with pytest.raises(js.SourceError, match="country"):
+        js.fetch_feed("adzuna", js.Search(ROLES, ["Remote"], KEYS))
+
+
+
+def test_adzuna_falls_back_to_the_users_country(web):
+    url = "https://api.adzuna.com/v1/api/jobs/us/search/1?app_id=id1&app_key=secret1&what_phrase=Product%20Designer&results_per_page=50&content-type=application/json"
+    web[url] = {"results": []}
+    assert js.fetch_feed("adzuna", js.Search(ROLES, ["Remote"], KEYS, home="United States")) == []
+    assert web["calls"][0][1] == url
+
+
+def test_jooble_posts_a_search_per_place(web):
+    web["https://jooble.org/api/secret2"] = {"jobs": [{"id": 3, "title": "Product Designer", "company": "Acme", "location": "Toronto, ON",
+                                                       "link": "https://jooble/3", "snippet": "<b>Figma</b>"}]}
+    jobs = js.fetch_feed("jooble", js.Search(ROLES, ["Toronto", "Remote"], KEYS), MemoryCache())
+    assert [(j["job_id"], j["description"]) for j in jobs] == [("jooble-3", "Figma")]
+    assert web["calls"] == [("POST", "https://jooble.org/api/secret2", {"keywords": "Product Designer", "location": "Toronto"})]
+
+
+def test_reed_runs_only_for_uk_places(web):
+    url = "https://www.reed.co.uk/api/1.0/search?keywords=Product%20Designer&resultsToTake=100&locationName=London"
+    web[url] = {"results": [{"jobId": 1, "jobTitle": "Product Designer", "employerName": "Tea Co", "locationName": "London",
+                             "jobUrl": "https://reed/1", "jobDescription": "Design"}]}
+    assert js.fetch_feed("reed", js.Search(ROLES, ["Canada"], KEYS)) == [] and web["calls"] == []
+    jobs = js.fetch_feed("reed", js.Search(ROLES, ["London", "Remote"], KEYS))
+    assert [j["company"] for j in jobs] == ["Tea Co"]
+
+
+def test_a_refused_key_is_reported(monkeypatch):
+    class Refused:
+        status_code, ok = 401, False
+
+    monkeypatch.setattr(js.requests, "request", lambda *a, **k: Refused())
+    with pytest.raises(js.SourceError, match="refused the API key"):
+        js.get_json("https://www.reed.co.uk/api/1.0/search", auth=("k", ""))

@@ -235,3 +235,33 @@ def test_pauses_for_a_required_blank_without_submitting(session, job, no_ai):
     assert questions == ["What is your notice period?"]
     session.expire_all()
     assert session.get(Job, "j1").status == "Needs you"
+
+
+def upload_step(inside: str) -> str:
+    """A Greenhouse-style resume upload; `inside` is what the site shows in it."""
+    return page_html(f"""
+      <div role="group" aria-labelledby="up" class="file-upload">
+        <div id="up">Resume/CV</div>
+        <div>{inside}<p class="file-upload__filetypes">Accepted file types: pdf, doc, docx</p></div>
+        <label for="resume">Resume</label><input id="resume" type="file">
+      </div>
+    """)
+
+
+@pytest.mark.parametrize("shown, attached", [
+    ('<p>Ada Resume 2026.pdf</p><button type="button" aria-label="Remove file">x</button>', False),
+    ("", True),
+])
+def test_cv_is_attached_only_when_the_site_has_none(session, tmp_path, shown, attached):
+    cv = tmp_path / "cv.pdf"
+    cv.write_bytes(b"%PDF-1.4\n%%EOF\n")
+
+    async def scenario(page):
+        result = await fill_known_fields(page, CONTACT, RECURRING, session=session, cv_path=str(cv), cv_name="Ada CV.pdf")
+        count = await page.locator("#resume").evaluate("el => el.files.length")
+        return result, count
+
+    result, count = run_in_browser({"/": upload_step(shown)}, scenario)
+    assert count == (1 if attached else 0)
+    if not attached:
+        assert any("kept Ada Resume 2026.pdf" in line for line in result["filled"])

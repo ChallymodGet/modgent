@@ -25,7 +25,6 @@ from src.api.auth import current_user
 from src.api.core import owned_job, status_hooks
 from src.api.discovery import fetch_source_jobs
 from src.api.models import (
-    LOCAL_USER,
     AnswerUpdate,
     ApplicationAnswer,
     Job,
@@ -148,7 +147,7 @@ async def run_discovery_task(task_id: str):
                 "phase": "searching", "found": len(jobs), "message": "Reading company boards and job feeds",
                 "boards": {**boards, "Job APIs": "reading"}, "counts": counts,
             })
-            api_jobs, _ = await asyncio.to_thread(fetch_source_jobs, session, LOCAL_USER, roles)
+            api_jobs, _, _ = await asyncio.to_thread(fetch_source_jobs, session, profile)
             jobs = jobs + api_jobs
             latest["boards"] = {**boards, "Job APIs": "done"}
             latest["counts"] = {**counts, "Job APIs": len(api_jobs)}

@@ -217,6 +217,7 @@ def test_hosted_config_exposes_mode_and_publishable_key(hosted):
         "mode": "hosted",
         "automation": False,
         "auth": {"publishable_key": "pk_test_123"},
+        "privacy_contact": "",
     }
 
 

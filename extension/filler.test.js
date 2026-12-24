@@ -195,6 +195,89 @@ function wireDropdowns() {
   });
 }
 
+describe('fill: other application systems', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('reads Lever questions written above their fields', async () => {
+    // Lever: no label links a question to its field; "✱" marks required ones.
+    const question = (text, field) => `
+      <li class="application-question custom-question"><div>
+        <div class="application-label"><div class="text">${text}<span class="required">✱</span></div></div>
+        <div class="application-field">${field}</div>
+      </div></li>`;
+    const { clicks } = page(`<form><ul>
+      <li class="application-question resume"><label>
+        <div class="application-label">Resume/CV <span class="required">✱</span></div>
+        <div class="application-field"><a href="#"><span class="default-label">ATTACH RESUME/CV</span>
+          <input id="resume-upload-input" name="resume" type="file"></a>
+          <span class="resume-upload-working">Analyzing resume...</span></div>
+      </label></li>
+      ${question('Are you legally authorized to work in the country for which you are applying?', `
+        <ul data-qa="multiple-choice">
+          <li><label><input type="radio" name="cards[a][field0]" value="Yes" required><span>Yes</span></label></li>
+          <li><label><input type="radio" name="cards[a][field0]" value="No" required><span>No</span></label></li>
+        </ul>`)}
+      ${question('Please tell us how you heard about this opportunity.', `
+        <select name="cards[b][field0]" required><option value="">Select...</option><option>Glassdoor</option><option>LinkedIn</option></select>`)}
+      ${question('Why do you want to work here?', '<textarea name="cards[c][field0]" required></textarea>')}
+    </ul><button type="submit">Submit application</button></form>`);
+
+    const result = await filler.fill(data);
+
+    expect(document.querySelector('input[value="Yes"]').checked).toBe(true);
+    expect(document.querySelector('select').value).toBe('LinkedIn');
+    expect(result.filled).toEqual(expect.arrayContaining([
+      'Resume/CV (CV attached)',
+      'Are you legally authorized to work in the country for which you are applying?',
+      'Please tell us how you heard about this opportunity.',
+    ]));
+    expect(result.needsYou).toEqual(['Why do you want to work here?']);
+    expect(clicks).not.toHaveBeenCalled();
+  });
+
+  it('puts the CV in the labelled resume field, not an autofill box (Ashby)', async () => {
+    page(`<form>
+      <div class="autofill"><input type="file"><h3>Autofill from resume</h3><p>Upload your resume here to autofill key application fields.</p></div>
+      <label for="resume">Resume</label><input id="resume" type="file" required>
+    </form>`);
+    const result = await filler.fill(data);
+    const [autofill, resume] = document.querySelectorAll('input[type="file"]');
+    expect(autofill.files).toHaveLength(0);
+    expect(resume.files).toHaveLength(1);
+    expect(result.filled).toContain('Resume (CV attached)');
+  });
+
+  it('selects radios a site draws itself, and reads Workable names', async () => {
+    page(`<form>
+      <span><strong>*</strong></span><span id="first_label"><strong>First name</strong></span>
+      <input id="first" aria-labelledby="first_label" required>
+      <span id="cv_label"><strong>Resume</strong></span>
+      <label for="cv" id="cv_button" role="button">Choose file</label>
+      <input id="cv" type="file" aria-labelledby="cv_label cv_button">
+      <span id="q"><strong>Are you eligible to work in the country you are applying?</strong></span>
+      <fieldset role="radiogroup" aria-labelledby="q">
+        <div role="radio" aria-checked="false" id="yes-option"><label><input type="radio" name="CA_1" value="true" aria-hidden="true"><span>YES</span></label></div>
+        <div role="radio" aria-checked="false"><label><input type="radio" name="CA_1" value="false" aria-hidden="true"><span>NO</span></label></div>
+      </fieldset>
+    </form>`);
+    // Workable keeps its own selected state and ignores the hidden input.
+    const drawn = document.getElementById('yes-option');
+    drawn.addEventListener('click', () => drawn.setAttribute('aria-checked', 'true'));
+    document.querySelector('input[value="true"]').addEventListener('click', (event) => event.preventDefault());
+
+    const result = await filler.fill(data);
+
+    expect(drawn.getAttribute('aria-checked')).toBe('true');
+    expect(result.filled).toEqual(expect.arrayContaining([
+      'First name',
+      'Resume (CV attached)',
+      'Are you eligible to work in the country you are applying?',
+    ]));
+  });
+});
+
 describe('fill: an upload the site already has', () => {
   // Greenhouse's markup: the profile resume's name sits in the upload's group.
   const upload = (inside) => `

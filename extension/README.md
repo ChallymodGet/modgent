@@ -10,6 +10,10 @@ Fills job applications in your own Chrome or Edge from your ModGent profile. It 
 4. Click **Load unpacked** and choose the folder.
 5. Reload ModGent and click **Connect extension**.
 
+## Chrome Web Store
+
+The store package and the listing text are in [docs/chrome-web-store](../docs/chrome-web-store/README.md). `npm run store-zip` in `frontend/` builds the package without the `localhost` addresses.
+
 ## How it works
 
 | File | Role |

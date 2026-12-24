@@ -59,7 +59,7 @@ function FieldGrid<K extends string>({ fields, values, onChange }: { fields: Fie
   );
 }
 
-export function ProfileView({ hosted = false }: { hosted?: boolean }) {
+export function ProfileView({ hosted = false, emailDigest = false }: { hosted?: boolean; emailDigest?: boolean }) {
   const { profile, isLoading, updateProfile, uploadCv } = useProfile();
   const [form, setForm] = useState<Profile | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -86,6 +86,7 @@ export function ProfileView({ hosted = false }: { hosted?: boolean }) {
       await updateProfile({
         ...editable,
         min_match_score: Number(form.min_match_score) || 0,
+        email_digest: form.email_digest,
         recurring_answers: form.recurring_answers,
       });
       setSaveMessage('Saved.');
@@ -141,6 +142,13 @@ export function ProfileView({ hosted = false }: { hosted?: boolean }) {
         description="Scans keep only jobs in the places under Only Jobs In. Add Remote to include remote jobs open to anyone. Leave it empty to keep jobs from everywhere."
       >
         <FieldGrid fields={searchFields} values={form} onChange={setField} />
+        {hosted && (
+          <EmailDigestToggle
+            checked={form.email_digest}
+            available={emailDigest}
+            onChange={(checked) => setForm((prev) => prev && { ...prev, email_digest: checked })}
+          />
+        )}
       </FormCard>
 
       <CompaniesCard />
@@ -163,6 +171,29 @@ export function ProfileView({ hosted = false }: { hosted?: boolean }) {
         {saveMessage && <span className="text-sm text-ink-soft">{saveMessage}</span>}
       </div>
     </div>
+  );
+}
+
+/** Hosted only: the daily scan runs on the server, so only it can send this email. */
+export function EmailDigestToggle({ checked, available, onChange }: { checked: boolean; available: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <label className={cn('flex items-start gap-2.5 text-sm text-ink', !available && 'opacity-60')}>
+      <input
+        type="checkbox"
+        className="mt-0.5 h-4 w-4 accent-accent"
+        checked={checked}
+        disabled={!available}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span>
+        Email me new matches
+        <span className="block text-xs text-ink-soft">
+          {available
+            ? 'After the daily scan, the new jobs that meet your match score are sent to the email above.'
+            : "Email isn't set up on this site yet."}
+        </span>
+      </span>
+    </label>
   );
 }
 

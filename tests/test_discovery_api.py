@@ -138,7 +138,7 @@ def test_scheduled_scan_stops_in_time_and_puts_the_waiting_first(session, ready_
                      created_at=datetime.now(timezone.utc) - timedelta(hours=1)))
     session.commit()
     scanned = []
-    monkeypatch.setattr(discovery, "scan_for_user", lambda s, user: scanned.append(user) or Task(task_id=user, user_id=user, task_type="discovery", status="completed", result="ok"))
+    monkeypatch.setattr(discovery, "run_scan", lambda s, user: scanned.append(user) or (Task(task_id=user, user_id=user, task_type="discovery", status="completed", result="ok"), []))
     ticks = iter([0, 0, 100, 300, 300])  # start, then before each user
 
     results = discovery.scan_all_users(time_budget=240, clock=lambda: next(ticks))

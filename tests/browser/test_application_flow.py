@@ -388,3 +388,45 @@ def test_a_dropdown_that_searches_as_you_type_gets_the_matching_place(session):
         return await page.locator("#where").input_value()
 
     assert run_in_browser({"/": step}, scenario) == "Toronto, Ontario, Canada"
+
+
+def test_lever_location_is_picked_from_its_suggestions(session):
+    # Lever keeps a location only when a suggestion is clicked; typing alone is wiped on blur.
+    step = page_html("""
+      <label><div class="application-label">Current location</div>
+        <div class="application-field">
+          <input id="location-input" name="location" type="text" required
+                 oninput="const box = this.parentElement.querySelector('.dropdown-results');
+                          setTimeout(() => { box.innerHTML = this.value ? '<div>Toronto, ON, CAN</div><div>Toronto, OH, USA</div>' : '';
+                            [...box.children].forEach((o) => o.onclick = () => {
+                              this.value = o.textContent; document.getElementById('selected-location').value = o.textContent; box.innerHTML = ''; });
+                          }, 150)">
+          <input id="selected-location" type="hidden" name="selectedLocation">
+          <div class="dropdown-container"><div class="dropdown-results"></div></div>
+        </div></label>
+    """)
+
+    async def scenario(page):
+        await fill_known_fields(page, {**CONTACT, "location": "Toronto"}, RECURRING, session=session)
+        return await page.locator("#selected-location").input_value()
+
+    assert run_in_browser({"/": step}, scenario) == "Toronto, ON, CAN"
+
+
+def test_review_shows_a_dropdowns_full_choice_not_its_short_display(session):
+    # Greenhouse's phone country shows "+44" once picked; its list marks "United Kingdom +44" selected.
+    step = page_html("""
+      <div><label for="country">Country</label>
+        <div class="select__control"><div class="select__single-value">+44</div>
+          <input id="country" role="combobox" aria-controls="country-list" aria-required="true"
+                 onclick="document.getElementById('country-list').hidden = false"></div>
+        <div id="country-list" role="listbox" hidden>
+          <div role="option" aria-selected="false">United States +1</div>
+          <div role="option" aria-selected="true">United Kingdom +44</div>
+        </div></div>
+    """)
+
+    async def scenario(page):
+        return {b["question"]: b["draft"] for b in await unanswered_required(page)}
+
+    assert run_in_browser({"/": step}, scenario)["Country"] == "United Kingdom +44"

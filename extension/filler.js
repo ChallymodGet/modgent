@@ -226,7 +226,11 @@
   const isTextField = (el) =>
     el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && TEXT_TYPES.has((el.getAttribute('type') || '').toLowerCase()));
   // A typed-in dropdown widget (react-select and similar): picking from it needs the user.
-  const isWidget = (el) => el.getAttribute('role') === 'combobox' || !!el.getAttribute('aria-autocomplete');
+  // A text field with a suggestion box beside it (Lever's location) is a dropdown too: the
+  // site keeps only a suggestion that was clicked. Not any listbox: a phone field sits beside its country list.
+  const SUGGESTIONS = '[class*="dropdown-results"], [class*="suggestions"]';
+  const suggestionBox = (el) => (el.parentElement ? el.parentElement.querySelector(SUGGESTIONS) : null);
+  const isWidget = (el) => el.getAttribute('role') === 'combobox' || !!el.getAttribute('aria-autocomplete') || !!suggestionBox(el);
 
   function looksRequired(el) {
     if (el.required || el.getAttribute('aria-required') === 'true') return true;
@@ -362,6 +366,8 @@
   function listedOptions(el) {
     const doc = el.ownerDocument;
     const id = el.getAttribute('aria-controls') || el.getAttribute('aria-owns');
+    const suggestions = !id && suggestionBox(el);
+    if (suggestions) return [...suggestions.children].filter(visible);
     const box = (id && doc.getElementById(id)) || doc;
     return [...box.querySelectorAll('[role="option"], [class*="select__option"]')].filter(visible);
   }

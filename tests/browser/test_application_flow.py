@@ -265,3 +265,126 @@ def test_cv_is_attached_only_when_the_site_has_none(session, tmp_path, shown, at
     assert count == (1 if attached else 0)
     if not attached:
         assert any("kept Ada Resume 2026.pdf" in line for line in result["filled"])
+
+
+# --- Markup from other application systems (shapes copied from live forms) ---
+
+LEVER_STEP = page_html("""
+  <ul>
+    <li class="application-question custom-question"><div>
+      <div class="application-label"><div class="text">Are you legally authorized to work in the country for which you are applying?<span class="required">&#10033;</span></div></div>
+      <div class="application-field"><ul data-qa="multiple-choice">
+        <li><label><input type="radio" name="cards[a][field0]" value="Yes" required><span>Yes</span></label></li>
+        <li><label><input type="radio" name="cards[a][field0]" value="No" required><span>No</span></label></li>
+      </ul></div>
+    </div></li>
+    <li class="application-question custom-question"><div>
+      <div class="application-label"><div class="text">Please tell us how you heard about this opportunity.<span class="required">&#10033;</span></div></div>
+      <div class="application-field"><select name="cards[b][field0]" required>
+        <option value="">Select...</option><option>Glassdoor</option><option>LinkedIn job posting</option></select></div>
+    </div></li>
+    <li class="application-question custom-question"><div>
+      <div class="application-label"><div class="text">Why do you want to work here?<span class="required">&#10033;</span></div></div>
+      <div class="application-field"><textarea name="cards[c][field0]" required></textarea></div>
+    </div></li>
+  </ul>
+""")
+
+
+def test_lever_questions_written_above_their_fields(session):
+    recurring = {**RECURRING, "work_authorization": "Yes", "how_heard": "LinkedIn job posting"}
+
+    async def scenario(page):
+        await fill_known_fields(page, CONTACT, recurring, session=session)
+        blockers = await unanswered_required(page)
+        return (
+            await page.locator("input[value='Yes']").is_checked(),
+            await page.locator("select").input_value(),
+            [b["question"] for b in blockers],
+        )
+
+    authorized, heard, blockers = run_in_browser({"/": LEVER_STEP}, scenario)
+    assert authorized and heard == "LinkedIn job posting"
+    # Picked choices are listed to confirm; every question is named as written, without the ✱.
+    assert blockers == [
+        "Please tell us how you heard about this opportunity.",
+        "Are you legally authorized to work in the country for which you are applying?",
+        "Why do you want to work here?",
+    ]
+
+
+def test_ashby_cv_goes_to_the_labelled_resume_field(session, tmp_path):
+    cv = tmp_path / "cv.pdf"
+    cv.write_bytes(b"%PDF-1.4\n%%EOF\n")
+    step = page_html("""
+      <div class="autofill"><input type="file" id="autofill"><h3>Autofill from resume</h3>
+        <p>Upload your resume here to autofill key application fields.</p></div>
+      <div><label for="resume">Resume</label><input id="resume" type="file" required></div>
+    """)
+
+    async def scenario(page):
+        await fill_known_fields(page, CONTACT, RECURRING, session=session, cv_path=str(cv), cv_name="Ada CV.pdf")
+        return [await page.locator(f"#{i}").evaluate("el => el.files.length") for i in ("autofill", "resume")]
+
+    assert run_in_browser({"/": step}, scenario) == [0, 1]
+
+
+def test_workable_radios_drawn_by_the_site_are_selected(session):
+    # Workable hides the real radio, keeps its own selected state, and ignores clicks on the hidden input.
+    step = page_html("""
+      <span id="q"><strong>Are you eligible to work in the country you are applying?</strong></span>
+      <fieldset role="radiogroup" aria-labelledby="q">
+        <div role="radio" aria-checked="false" id="yes" onclick="this.setAttribute('aria-checked', 'true')">
+          <label><input type="radio" name="CA_1" value="true" aria-hidden="true" style="opacity:0;width:0;height:0"
+                        onclick="event.preventDefault()"><span>YES</span></label></div>
+        <div role="radio" aria-checked="false">
+          <label><input type="radio" name="CA_1" value="false" aria-hidden="true" style="opacity:0;width:0;height:0"
+                        onclick="event.preventDefault()"><span>NO</span></label></div>
+      </fieldset>
+    """)
+
+    async def scenario(page):
+        await fill_known_fields(page, CONTACT, {"work_authorization": "YES"}, session=session)
+        return await page.locator("#yes").get_attribute("aria-checked")
+
+    assert run_in_browser({"/": step}, scenario) == "true"
+
+
+def test_cookie_banner_and_hidden_dropdown_inputs_are_left_alone(session):
+    # Lever's cookie banner is role="dialog" but holds no fields; Greenhouse keeps a hidden
+    # required input under each dropdown that must never be typed into.
+    step = page_html("""
+      <div role="dialog" class="cc-window"><span>This website uses cookies.</span><a>accept</a></div>
+      <div><div>Location (City)</div>
+        <div><input id="standin" required tabindex="-1" aria-hidden="true" style="width:1px;height:1px"></div></div>
+      <div><label for="notice">What is your notice period?</label><input id="notice" type="text" required></div>
+    """)
+
+    async def scenario(page):
+        await fill_known_fields(page, CONTACT, RECURRING, session=session)
+        blockers = await unanswered_required(page)
+        return await page.locator("#standin").input_value(), [b["question"] for b in blockers]
+
+    standin, blockers = run_in_browser({"/": step}, scenario)
+    assert standin == ""
+    assert blockers == ["What is your notice period?"]
+
+
+def test_a_dropdown_that_searches_as_you_type_gets_the_matching_place(session):
+    # Ashby and Greenhouse fill a location list only after letters are typed.
+    step = page_html("""
+      <div><label>Where are you currently located?</label>
+        <div><input id="where" role="combobox" aria-autocomplete="list" placeholder="Start typing..."
+                    oninput="setTimeout(() => {
+                      const list = document.getElementById('places');
+                      list.innerHTML = this.value ? '<div role=option>Toronto, Ontario, Canada</div><div role=option>Torino, Italy</div>' : '';
+                      list.querySelectorAll('[role=option]').forEach((o) => o.onclick = () => { this.value = o.textContent; list.innerHTML = ''; });
+                    }, 200)">
+          <div id="places" role="listbox"></div></div></div>
+    """)
+
+    async def scenario(page):
+        await fill_known_fields(page, {**CONTACT, "location": "Toronto"}, RECURRING, session=session)
+        return await page.locator("#where").input_value()
+
+    assert run_in_browser({"/": step}, scenario) == "Toronto, Ontario, Canada"

@@ -82,6 +82,13 @@ CHECK_RADIO_JS = r"""
 }
 """
 
+# A text field with a suggestion box beside it (Lever's location): the site keeps
+# only a suggestion that was clicked, so it's filled like a dropdown. Not any
+# listbox: a phone field sits beside its country list. Mirrors suggestionBox.
+HAS_SUGGESTIONS_JS = r"""
+(el) => !!(el.parentElement && el.parentElement.querySelector('[class*="dropdown-results"], [class*="suggestions"]'))
+"""
+
 # Whether a field has a label of its own (not just text near it).
 HAS_OWN_LABEL_JS = r"""
 (el) => !!((el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`))
@@ -421,7 +428,9 @@ async def _matching_option(page, desired_answer: str):
     Mirrors matchingOption in extension/filler.js.
     """
     wanted = desired_answer.strip().lower()
-    options = page.locator("[class*='select__option'], [role='option']")
+    options = page.locator(
+        "[class*='select__option'], [role='option'], [class*='dropdown-results'] > *, [class*='suggestions'] > *"
+    )
     shown = []
     for i in range(await options.count()):
         option = options.nth(i)
@@ -868,7 +877,7 @@ async def fill_known_fields(page, contact, recurring_answers=None, session: Opti
                     continue
                 aria_autocomplete = await input_element.get_attribute("aria-autocomplete")
                 input_id = await input_element.get_attribute("id") or ""
-                if aria_autocomplete or "select" in input_id.lower():
+                if aria_autocomplete or "select" in input_id.lower() or await input_element.evaluate(HAS_SUGGESTIONS_JS):
                     field_text = await get_field_identifier(page, input_element)
                     if is_protected_field(field_text):
                         skipped.append(f"[dropdown-widget] {field_text.strip()[:40]}" if field_text else "[dropdown-widget] (unidentified)")
@@ -1356,24 +1365,34 @@ def _is_dial_code_list(choices: List[str]) -> bool:
     return coded >= max(6, int(len(choices) * 0.6))
 
 
-async def _open_and_read_options(page, element) -> List[str]:
-    """Opens one dropdown and reads only that menu, then closes it without choosing."""
+async def _open_and_read_options(page, element) -> Tuple[List[str], str]:
+    """
+    Opens one dropdown and reads only that menu, then closes it without
+    choosing. Returns its options and the one marked selected, if any: some
+    dropdowns show less than their choice once picked (Greenhouse's phone
+    country shows "+44" for "United Kingdom +44").
+    """
     owner = page if hasattr(page, "keyboard") else page.page
     try:
         await element.click(timeout=2000)
         await page.wait_for_timeout(250)
     except Exception:
-        return []
+        return [], ""
     collected: List[str] = []
+    selected = ""
     seen = set()
     try:
         controls = await element.get_attribute("aria-controls")
         if not controls:
-            return []
+            return [], ""
         listbox = page.locator(f"[id='{controls}']")
         if not await listbox.count():
-            return []
+            return [], ""
         menu = listbox.first
+        # Asked for directly: in a long list (every country) it's beyond the options read below.
+        chosen = menu.locator("[role='option'][aria-selected='true']")
+        if await chosen.count():
+            selected = " ".join((await chosen.first.inner_text()).split())
         for _ in range(6):
             options = menu.locator("[role='option']")
             count = await options.count()
@@ -1406,7 +1425,7 @@ async def _open_and_read_options(page, element) -> List[str]:
             await owner.keyboard.press("Escape")
         except Exception:
             pass
-    return collected
+    return collected, selected
 
 
 async def _attach_dropdown_options(page, blockers: List[Dict]) -> None:
@@ -1425,7 +1444,9 @@ async def _attach_dropdown_options(page, blockers: List[Dict]) -> None:
             if not question:
                 continue
             current = await _combo_value(element)
-            choices = await _open_and_read_options(page, element)
+            choices, selected = await _open_and_read_options(page, element)
+            if current and selected:
+                current = selected  # the full choice, not a shortened display ("+44")
             if _is_dial_code_list(choices) and not re.search(r"\b(country|phone|dial)\b", question, re.I):
                 choices = []
             match = next((item for item in blockers if question_key(item["question"]) == question_key(question)), None)
@@ -1435,7 +1456,7 @@ async def _attach_dropdown_options(page, blockers: List[Dict]) -> None:
                 blockers.append({"question": question, "kind": "select", "choices": choices, "draft": current})
                 continue
             match["choices"] = choices
-            if current and not match.get("draft"):
+            if current and (selected or not match.get("draft")):
                 match["draft"] = current
             match["kind"] = "select"
         except Exception:

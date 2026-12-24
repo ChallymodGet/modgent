@@ -237,6 +237,31 @@ describe('fill: other application systems', () => {
     expect(clicks).not.toHaveBeenCalled();
   });
 
+  it('picks a Lever location from its suggestions', async () => {
+    page(`<form><label><div class="application-label">Current location</div>
+      <div class="application-field">
+        <input id="location-input" name="location" type="text" required>
+        <input id="selected-location" type="hidden" name="selectedLocation">
+        <div class="dropdown-container"><div class="dropdown-results"></div></div>
+      </div></label></form>`);
+    // Lever lists suggestions as the user types, and keeps only a clicked one.
+    const input = document.getElementById('location-input');
+    const box = document.querySelector('.dropdown-results');
+    input.addEventListener('input', () => setTimeout(() => {
+      box.innerHTML = input.value ? '<div>Toronto, ON, CAN</div><div>Toronto, OH, USA</div>' : '';
+      [...box.children].forEach((option) => option.addEventListener('click', () => {
+        input.value = option.textContent;
+        document.getElementById('selected-location').value = option.textContent;
+        box.innerHTML = '';
+      }));
+    }, 100));
+
+    const result = await filler.fill({ ...data, contact: { ...data.contact, location: 'Toronto' } });
+
+    expect(document.getElementById('selected-location').value).toBe('Toronto, ON, CAN');
+    expect(result.filled).toContain('Current location');
+  });
+
   it('puts the CV in the labelled resume field, not an autofill box (Ashby)', async () => {
     page(`<form>
       <div class="autofill"><input type="file"><h3>Autofill from resume</h3><p>Upload your resume here to autofill key application fields.</p></div>

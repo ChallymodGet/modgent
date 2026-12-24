@@ -56,3 +56,4 @@ data/
 
 # Built from extension/ by frontend/scripts/zip-extension.mjs
 frontend/public/modgent-extension.zip
+docs/chrome-web-store/modgent-extension.zip

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "node scripts/zip-extension.mjs && tsc && vite build",
+    "store-zip": "node scripts/zip-extension.mjs --store",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

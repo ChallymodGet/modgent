@@ -1,5 +1,10 @@
-// Packs ../extension into public/modgent-extension.zip so the site can offer it
-// as a download. Runs before every build. No dependencies: a plain ZIP writer.
+// Packs ../extension into a ZIP. No dependencies: a plain ZIP writer.
+//
+//   node scripts/zip-extension.mjs          public/modgent-extension.zip, the site's download.
+//                                           Runs before every build.
+//   node scripts/zip-extension.mjs --store  ../docs/chrome-web-store/modgent-extension.zip, for the
+//                                           Chrome Web Store: the same files, with the local-development
+//                                           addresses taken out of the manifest.
 import { crc32, deflateRawSync } from 'node:zlib';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
@@ -7,13 +12,25 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const source = join(here, '..', '..', 'extension');
-const target = join(here, '..', 'public', 'modgent-extension.zip');
+const store = process.argv.includes('--store');
+const target = store
+  ? join(here, '..', '..', 'docs', 'chrome-web-store', 'modgent-extension.zip')
+  : join(here, '..', 'public', 'modgent-extension.zip');
 // Test files and the shared test table stay out of the package.
 const skip = (path) => /\.test\.js$/.test(path) || path.endsWith('field-cases.json');
 
 if (!existsSync(join(source, 'manifest.json'))) {
   console.warn(`zip-extension: ${source} not found, skipping the extension download.`);
   process.exit(0);
+}
+
+/** The store build talks only to the hosted site; local installs load the folder unpacked. */
+const LOCAL = /^https?:\/\/(localhost|127\.0\.0\.1)[:/]/;
+function storeManifest(data) {
+  const manifest = JSON.parse(data.toString('utf8'));
+  manifest.host_permissions = manifest.host_permissions.filter((match) => !LOCAL.test(match));
+  for (const script of manifest.content_scripts) script.matches = script.matches.filter((match) => !LOCAL.test(match));
+  return Buffer.from(JSON.stringify(manifest, null, 2) + '\n');
 }
 
 const files = [];
@@ -30,7 +47,8 @@ const centrals = [];
 let offset = 0;
 for (const path of files) {
   const name = Buffer.from(relative(source, path).split(sep).join('/'));
-  const data = readFileSync(path);
+  const raw = readFileSync(path);
+  const data = store && path === join(source, 'manifest.json') ? storeManifest(raw) : raw;
   const packed = deflateRawSync(data);
   const crc = crc32(data);
 

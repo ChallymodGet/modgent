@@ -4,6 +4,91 @@ from typing import List, Dict, Tuple, Optional
 from src.api.models import LOCAL_USER, ApplicationAnswer, LearnedAnswer
 from sqlmodel import Session, select
 
+# Browser-side helpers. Each mirrors a function in extension/filler.js, so the
+# agent and the extension read and pick fields the same way; keep them in step.
+
+# What a field's own markup says it asks: a label wrapped around it, the
+# elements its aria-labelledby names, and, when it has no label at all (Lever),
+# the question written in the nearest earlier sibling that holds no fields.
+# Mirrors labelledBy and questionAbove.
+QUESTION_CLUES_JS = r"""
+(el) => {
+  const text = (node) => (node ? (node.innerText || node.textContent || '') : '').replace(/\s+/g, ' ').trim();
+  const clues = [];
+  const wrapping = el.closest('label');
+  if (wrapping) clues.push(text(wrapping));
+  const ids = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+  const labelled = ids.map((id) => text(document.getElementById(id))).filter(Boolean).join(' ');
+  if (labelled) clues.push(labelled);
+  const forLabel = el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+  if (!forLabel && !wrapping && !labelled && !el.getAttribute('aria-label')) {
+    for (let node = el.parentElement, depth = 0; node && depth < 6; node = node.parentElement, depth += 1) {
+      const before = node.previousElementSibling;
+      if (!before) continue;
+      if (before.querySelector('input, select, textarea, [role="combobox"]')) break;
+      const above = text(before);
+      if (above && above.length <= 300) { clues.push(above); break; }
+    }
+  }
+  return clues;
+}
+"""
+
+# The question a radio group asks: its legend, the radiogroup's name, the
+# radio's aria-labelledby, or the question written above its options.
+# Mirrors radioQuestion.
+RADIO_QUESTION_JS = r"""
+(radio) => {
+  const text = (node) => (node ? (node.innerText || node.textContent || '') : '').replace(/\s+/g, ' ').trim();
+  const byIds = (el) => (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
+    .map((id) => text(document.getElementById(id))).filter(Boolean).join(' ');
+  const fieldset = radio.closest('fieldset');
+  const legend = fieldset && text(fieldset.querySelector('legend'));
+  if (legend) return legend;
+  const group = radio.closest('[role="radiogroup"]');
+  if (group) {
+    const named = group.getAttribute('aria-label') || byIds(group);
+    if (named) return text({ innerText: named });
+  }
+  const own = byIds(radio);
+  if (own) return own;
+  const start = radio.closest('label') || radio;
+  for (let node = start.parentElement, depth = 0; node && depth < 6; node = node.parentElement, depth += 1) {
+    const before = node.previousElementSibling;
+    if (!before) continue;
+    if (before.querySelector('input, select, textarea, [role="combobox"]')) break;
+    const above = text(before);
+    if (above && above.length <= 300) return above;
+  }
+  return '';
+}
+"""
+
+# Selects a radio the way a click would. Some sites (Workable) draw their own
+# radio and hide the real one; if theirs still isn't selected, it gets the
+# click instead. Returns whether the choice took. Mirrors checkRadio.
+CHECK_RADIO_JS = r"""
+(radio) => {
+  radio.click();
+  if (!radio.checked) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked').set;
+    setter.call(radio, true);
+    radio.dispatchEvent(new Event('input', { bubbles: true }));
+    radio.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  const drawn = radio.closest('[role="radio"]');
+  if (drawn && drawn.getAttribute('aria-checked') === 'false') drawn.click();
+  return drawn ? drawn.getAttribute('aria-checked') === 'true' : radio.checked;
+}
+"""
+
+# Whether a field has a label of its own (not just text near it).
+HAS_OWN_LABEL_JS = r"""
+(el) => !!((el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`))
+  || el.closest('label') || el.getAttribute('aria-labelledby') || el.getAttribute('aria-label'))
+"""
+
+
 async def get_field_identifier(page, input_element):
     """
     Tries several ways to figure out what a form field is asking for.
@@ -27,6 +112,12 @@ async def get_field_identifier(page, input_element):
             label = page.locator(f"label[for='{id_attr}']")
             if await label.count() > 0:
                 identifiers.append(await label.first.inner_text())
+    except Exception:
+        pass
+
+    # 2b. A wrapping label, aria-labelledby, or the question written above an unlabelled field
+    try:
+        identifiers.extend(await input_element.evaluate(QUESTION_CLUES_JS) or [])
     except Exception:
         pass
 
@@ -323,9 +414,39 @@ def match_recurring_question(field_text: str, recurring_answers: Dict) -> Option
     return None
 
 
+async def _matching_option(page, desired_answer: str):
+    """
+    The shown option that matches: exactly, then by its start, then by the
+    start of its first part ("Toronto" picks "Toronto, Ontario, Canada").
+    Mirrors matchingOption in extension/filler.js.
+    """
+    wanted = desired_answer.strip().lower()
+    options = page.locator("[class*='select__option'], [role='option']")
+    shown = []
+    for i in range(await options.count()):
+        option = options.nth(i)
+        try:
+            if await option.is_visible():
+                shown.append((option, " ".join((await option.inner_text()).split()).lower()))
+        except Exception:
+            continue
+    for test in (
+        lambda text: text == wanted,
+        lambda text: text.startswith(wanted),
+        lambda text: len(wanted) >= 3 and text.split(",")[0].strip().startswith(wanted),
+    ):
+        for option, text in shown:
+            if text and test(text):
+                return option
+    return None
+
+
 async def select_dropdown_option(page, combobox_element, desired_answer):
     """
-    Handles react-select style dropdowns.
+    Picks an answer in a typed-in dropdown (react-select and similar). When
+    the list doesn't hold it yet, types it in to search (location fields on
+    Greenhouse and Ashby fill their list as you type), then picks the match.
+    Mirrors pickFromWidget in extension/filler.js.
     """
     await combobox_element.click()
     await page.wait_for_timeout(500)
@@ -336,21 +457,23 @@ async def select_dropdown_option(page, combobox_element, desired_answer):
             return True
     except Exception:
         pass
-    options = page.locator("[class*='select__option'], [role='option']")
-    option_count = await options.count()
-    desired_lower = desired_answer.lower()
-
-    for i in range(option_count):
-        option_text = (await options.nth(i).inner_text()).strip()
-        if option_text.lower() == desired_lower:
-            await options.nth(i).click()
-            return True
-
-    for i in range(option_count):
-        option_text = (await options.nth(i).inner_text()).strip()
-        if option_text.lower().startswith(desired_lower):
-            await options.nth(i).click()
-            return True
+    match = await _matching_option(page, desired_answer)
+    if match is None and not await combobox_element.get_attribute("readonly"):
+        try:
+            await combobox_element.fill("")
+            await combobox_element.press_sequentially(desired_answer, delay=40)
+            for _ in range(30):
+                await page.wait_for_timeout(100)
+                match = await _matching_option(page, desired_answer)
+                if match is not None:
+                    break
+            if match is None:
+                await combobox_element.fill("")
+        except Exception:
+            match = None
+    if match is not None:
+        await match.click()
+        return True
 
     owner = page if hasattr(page, "keyboard") else page.page
     await owner.keyboard.press("Escape")
@@ -613,7 +736,8 @@ async def _radio_groups(page) -> Dict[str, list]:
     for i in range(count):
         radio = radios.nth(i)
         try:
-            if not await radio.is_visible():
+            # Sites that draw their own radios hide the real one; its wrapper is what shows.
+            if not await radio.is_visible() and not await radio.locator("xpath=..").is_visible():
                 continue
             name = await radio.get_attribute("name") or f"radio-{i}"
             groups.setdefault(name, []).append(radio)
@@ -623,23 +747,21 @@ async def _radio_groups(page) -> Dict[str, list]:
 
 
 async def _radio_question(page, radio) -> str:
-    legend = radio.locator("xpath=ancestor::fieldset[1]/legend")
     try:
-        if await legend.count() > 0:
-            text = " ".join((await legend.first.inner_text()).split())
-            if text:
-                return text
+        question = await radio.evaluate(RADIO_QUESTION_JS)
+        if question:
+            return question
     except Exception:
         pass
-    labelled = await radio.get_attribute("aria-labelledby")
-    if labelled:
-        try:
-            label = page.locator(f"#{labelled.split()[0]}")
-            if await label.count() > 0:
-                return " ".join((await label.first.inner_text()).split())
-        except Exception:
-            pass
     return await get_field_identifier(page, radio)
+
+
+async def _select_radio(radio) -> bool:
+    """Selects a radio, including ones a site draws itself. True when the choice took."""
+    try:
+        return bool(await radio.evaluate(CHECK_RADIO_JS))
+    except Exception:
+        return False
 
 
 async def _radio_option_label(page, radio) -> str:
@@ -672,7 +794,7 @@ async def fill_radio_groups(page, contact, recurring_answers, learned) -> None:
             for radio in radios:
                 label = (await _radio_option_label(page, radio)).lower()
                 if label == wanted:
-                    await radio.check()
+                    await _select_radio(radio)
                     print(f"Reused saved choice: {question[:60]} -> {desired}")
                     break
         except Exception:
@@ -731,7 +853,8 @@ async def fill_known_fields(page, contact, recurring_answers=None, session: Opti
         print("\n⚠ This application requires creating an account (password field detected).")
         print("  The process will stop here for manual account creation.")
 
-    input_types = ["input[type='text']", "input[type='email']", "input[type='tel']", "input[type='file']", "input:not([type])"]
+    # Textareas too: some sites (Workable) ask for a LinkedIn link in one.
+    input_types = ["input[type='text']", "input[type='email']", "input[type='tel']", "input[type='file']", "input:not([type])", "textarea"]
     for selector in input_types:
         inputs = page.locator(selector)
         count = await inputs.count()
@@ -739,6 +862,9 @@ async def fill_known_fields(page, contact, recurring_answers=None, session: Opti
             input_element = inputs.nth(i)
             try:
                 if not await input_element.is_visible():
+                    continue
+                # A dropdown's hidden stand-in (Greenhouse keeps one per dropdown for validation): not for typing.
+                if await input_element.get_attribute("aria-hidden") == "true":
                     continue
                 aria_autocomplete = await input_element.get_attribute("aria-autocomplete")
                 input_id = await input_element.get_attribute("id") or ""
@@ -768,6 +894,8 @@ async def fill_known_fields(page, contact, recurring_answers=None, session: Opti
                     continue
                 value = match_field_to_value(field_text, contact)
                 if value == "__UPLOAD_CV__":
+                    if await _unlabelled_beside_labelled_cv_upload(page, input_element, contact):
+                        continue
                     existing = await attached_file_name(input_element)
                     if existing:
                         filled.append(f"{field_text.strip()[:40]} -> [kept {existing}]")
@@ -782,6 +910,8 @@ async def fill_known_fields(page, contact, recurring_answers=None, session: Opti
                         skipped.append(f"CV upload failed: {e}")
                     continue
                 value = desired_field_value(field_text, contact, recurring_answers, learned)
+                if selector == "textarea" and (await input_element.input_value()).strip():
+                    continue  # never overwrite text the person wrote
                 if value:
                     await input_element.fill(value)
                     filled.append(f"{field_text.strip()[:40]} -> {value}")
@@ -860,7 +990,7 @@ async def _apply_radio_answers(page, answered_items, applied: List[str]) -> None
                 continue
             for radio, label in labels:
                 if label.lower() == wanted.strip().lower():
-                    await radio.check()
+                    await _select_radio(radio)
                     applied.append(question)
                     break
         except Exception:
@@ -963,8 +1093,16 @@ async def type_confirmed_answers(page, job_id: str, session: Session) -> None:
         await apply_final_answers_to_page(page, items)
 
 
+# Fields a person types or picks in. A dialog without any (a cookie banner) isn't an application.
+_TYPING_FIELDS_SELECTOR = (
+    "textarea, select, input:not([type='checkbox']):not([type='radio']):not([type='hidden'])"
+    ":not([type='button']):not([type='submit'])"
+)
+
 _BLOCKER_SCRIPT = """
 () => {
+  // Same as _TYPING_FIELDS_SELECTOR.
+  const _TYPING_FIELDS = "textarea, select, input:not([type='checkbox']):not([type='radio']):not([type='hidden']):not([type='button']):not([type='submit'])";
   const clean = (value) => (value || "").replace(/\\s+/g, " ").trim();
   const visible = (el) => {
     const style = window.getComputedStyle(el);
@@ -972,8 +1110,9 @@ _BLOCKER_SCRIPT = """
     const rect = el.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
   };
+  // A dialog holding an application has fields to type in; a cookie banner (Lever's is role="dialog") doesn't.
   const dialogs = [...document.querySelectorAll("dialog[open], [role='dialog']")].filter((node) => {
-    return visible(node) && (node.innerText || "").trim().length > 0;
+    return visible(node) && (node.innerText || "").trim().length > 0 && node.querySelector(_TYPING_FIELDS);
   });
   const root = dialogs.length ? dialogs[dialogs.length - 1] : document.body;
   const fileName = (value) => /\\.(pdf|docx?|rtf)\\b/i.test(value || "");
@@ -1005,7 +1144,7 @@ _BLOCKER_SCRIPT = """
     if (id) {
       const label = root.querySelector(`label[for="${CSS.escape(id)}"]`);
       if (label) {
-        const text = clean(label.innerText).replace(/\\*+$/, "").trim();
+        const text = clean(label.innerText).replace(/^\\s*[*\\u2731]+\\s*|\\s*[*\\u2731]+$/g, "").trim();
         if (text) return text;
       }
     }
@@ -1013,13 +1152,19 @@ _BLOCKER_SCRIPT = """
     if (labelled) {
       const node = document.getElementById(labelled.split(/\\s+/)[0]);
       if (node) {
-        const text = clean(node.innerText).replace(/\\*+$/, "").trim();
+        const text = clean(node.innerText).replace(/^\\s*[*\\u2731]+\\s*|\\s*[*\\u2731]+$/g, "").trim();
         if (text) return text;
       }
     }
     const legend = el.closest("fieldset") && el.closest("fieldset").querySelector("legend");
     if (legend) {
-      const text = clean(legend.innerText).replace(/\\*+$/, "").trim();
+      const text = clean(legend.innerText).replace(/^\\s*[*\\u2731]+\\s*|\\s*[*\\u2731]+$/g, "").trim();
+      if (text) return text;
+    }
+    // A label wrapped around the field and its widgets (Lever): its first part is the question.
+    const wrapping = el.closest("label");
+    if (wrapping && wrapping.firstElementChild && !wrapping.firstElementChild.contains(el)) {
+      const text = clean(wrapping.firstElementChild.innerText).replace(/^\\s*[*\\u2731]+\\s*|\\s*[*\\u2731]+$/g, "").trim();
       if (text) return text;
     }
     let node = el.parentElement;
@@ -1027,10 +1172,23 @@ _BLOCKER_SCRIPT = """
       if (clean(node.innerText).length <= 420 && fieldCount(node) <= 2) {
         const copy = node.cloneNode(true);
         copy.querySelectorAll("input, select, textarea, button, option").forEach((child) => child.remove());
-        const text = clean(copy.innerText).replace(/this field is required/ig, "").replace(/\\*+$/, "").trim();
+        const text = clean(copy.innerText).replace(/this field is required/ig, "").replace(/^\\s*[*\\u2731]+\\s*|\\s*[*\\u2731]+$/g, "").trim();
         if (text) return text;
       }
       node = node.parentElement;
+    }
+    return "";
+  }
+
+  // The question written above a group of options (Lever), as RADIO_QUESTION_JS reads it.
+  function aboveQuestion(el) {
+    const start = el.closest("label") || el;
+    for (let node = start.parentElement, i = 0; node && i < 6 && node !== root; node = node.parentElement, i++) {
+      const before = node.previousElementSibling;
+      if (!before) continue;
+      if (before.querySelector("input, select, textarea, [role='combobox']")) break;
+      const text = clean(before.innerText).replace(/^\\s*[*\\u2731]+\\s*|\\s*[*\\u2731]+$/g, "").trim();
+      if (text && text.length <= 300) return text;
     }
     return "";
   }
@@ -1040,17 +1198,23 @@ _BLOCKER_SCRIPT = """
     if (fieldset) {
       const legend = fieldset.querySelector("legend");
       if (legend) {
-        const text = clean(legend.innerText).replace(/\\*+$/, "").replace(/:+$/, "").trim();
+        const text = clean(legend.innerText).replace(/^\\s*[*\\u2731]+\\s*|\\s*[*\\u2731]+$/g, "").replace(/:+$/, "").trim();
         if (text) return text;
       }
     }
-    return questionFrom(el);
+    const group = el.closest("[role='radiogroup']");
+    if (group) {
+      const ids = (group.getAttribute("aria-labelledby") || "").split(/\\s+/).filter(Boolean);
+      const named = group.getAttribute("aria-label") || ids.map((id) => clean((document.getElementById(id) || {}).innerText)).join(" ");
+      if (clean(named)) return clean(named);
+    }
+    return aboveQuestion(el) || questionFrom(el);
   }
 
   const found = [];
   const seen = new Set();
   const add = (question, kind, choices, draft) => {
-    const label = clean(question).replace(/\\*+$/, "").replace(/:+$/, "").trim();
+    const label = clean(question).replace(/^\\s*[*\\u2731]+\\s*|\\s*[*\\u2731]+$/g, "").replace(/:+$/, "").trim();
     if (!label || label.length < 3 || seen.has(label.toLowerCase())) return;
     seen.add(label.toLowerCase());
     found.push({ question: label, kind, choices: choices || [], draft: draft || "" });
@@ -1068,7 +1232,8 @@ _BLOCKER_SCRIPT = """
 
   const groups = new Map();
   root.querySelectorAll("input[type='radio']").forEach((el) => {
-    if (!visible(el)) return;
+    // Sites that draw their own radios hide the real one; its wrapper is what shows.
+    if (!visible(el) && !(el.parentElement && visible(el.parentElement))) return;
     const name = el.getAttribute("name") || "";
     if (!groups.has(name)) groups.set(name, []);
     groups.get(name).push(el);
@@ -1083,9 +1248,10 @@ _BLOCKER_SCRIPT = """
     const checked = radios.find((radio) => radio.checked);
     let current = "";
     if (checked) {
+      // The option's words ("YES"), not its value ("true").
       const id = checked.getAttribute("id");
-      const label = id && root.querySelector(`label[for="${CSS.escape(id)}"]`);
-      current = clean(label ? label.innerText : checked.value);
+      const label = (id && root.querySelector(`label[for="${CSS.escape(id)}"]`)) || checked.closest("label") || checked.parentElement;
+      current = clean(label ? label.innerText : "") || clean(checked.value);
     }
     if (!radios.some(looksRequired) && !current) return;
     add(legendQuestion(radios[0]), "radio", labels, current);
@@ -1125,6 +1291,7 @@ _BLOCKER_SCRIPT = """
 
   root.querySelectorAll("textarea, input[type='text'], input:not([type])").forEach((el) => {
     if (!visible(el) || !looksRequired(el)) return;
+    if (el.getAttribute("aria-hidden") === "true") return;  // a dropdown's hidden stand-in
     if (el.getAttribute("role") === "combobox") return;
     const type = (el.getAttribute("type") || "").toLowerCase();
     if (["password", "file", "hidden", "checkbox", "radio", "submit", "button"].includes(type)) return;
@@ -1144,7 +1311,7 @@ async def _short_question(page, element) -> str:
         label = page.locator(f"label[for='{element_id}']")
         try:
             if await label.count():
-                return " ".join((await label.first.inner_text()).split()).rstrip("*").strip(" :")
+                return " ".join((await label.first.inner_text()).split()).strip(" :*\u2731")
         except Exception:
             pass
     labelled = await element.get_attribute("aria-labelledby")
@@ -1152,9 +1319,16 @@ async def _short_question(page, element) -> str:
         node = page.locator(f"#{labelled.split()[0]}")
         try:
             if await node.count():
-                return " ".join((await node.first.inner_text()).split()).rstrip("*").strip(" :")
+                return " ".join((await node.first.inner_text()).split()).strip(" :*\u2731")
         except Exception:
             pass
+    # No label of its own (Ashby's location): the question written above it.
+    try:
+        clues = await element.evaluate(QUESTION_CLUES_JS)
+        if clues:
+            return " ".join(clues[-1].split()).strip(" :*\u2731")
+    except Exception:
+        pass
     return question_label(await get_field_identifier(page, element))
 
 
@@ -1333,7 +1507,8 @@ async def _dialog_scope(page):
     for index in range(count - 1, -1, -1):
         item = dialog.nth(index)
         try:
-            if await item.is_visible():
+            # A cookie banner can be a dialog too; an application's has fields to fill.
+            if await item.is_visible() and await item.locator(_TYPING_FIELDS_SELECTOR).count():
                 return item
         except Exception:
             continue
@@ -1355,6 +1530,30 @@ ATTACHED_FILE_JS = r"""
   return '';
 }
 """
+
+
+async def _unlabelled_beside_labelled_cv_upload(page, input_element, contact) -> bool:
+    """
+    True for an upload with no label of its own when another upload on the page
+    has one and also asks for the resume. Some sites add an unlabelled
+    "autofill from resume" box above the form (Ashby); the CV goes only into
+    the labelled field. Mirrors the cvUploads rule in extension/filler.js.
+    """
+    try:
+        if await input_element.evaluate(HAS_OWN_LABEL_JS):
+            return False
+        uploads = page.locator("input[type='file']")
+        for index in range(await uploads.count()):
+            other = uploads.nth(index)
+            if await other.evaluate("(el, me) => el === me", await input_element.element_handle()):
+                continue
+            if not await other.evaluate(HAS_OWN_LABEL_JS):
+                continue
+            if match_field_to_value(await get_field_identifier(page, other), contact) == "__UPLOAD_CV__":
+                return True
+    except Exception:
+        return False
+    return False
 
 
 async def attached_file_name(input_element) -> str:

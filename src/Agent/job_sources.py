@@ -9,7 +9,8 @@ Two kinds of source:
   pasting the careers-page link; `parse_board_url` works out which system it
   is and the company's id on it.
 - Search feeds: job boards with a public search (Remotive, RemoteOK...),
-  searched with the user's target roles.
+  searched with the user's target roles and places. A few (Adzuna, Jooble,
+  Reed) need a free API key; they are skipped until the key is set.
 
 Every source returns the job dict the scraper returns too: job_id, title,
 company, location, url, description (plain text) and source.
@@ -21,12 +22,13 @@ import re
 import time
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterable, List, Optional, Protocol, Tuple
 from urllib.parse import parse_qs, urlparse
 
 import requests
 
+from src.Agent import places as geo
 from src.Agent.job_scorer import contains_term
 
 TIMEOUT = 25
@@ -51,16 +53,22 @@ class Cache(Protocol):
 # --- HTTP and text helpers ---
 
 
-def _request(url: str, *, method: str = "GET", body=None, accept_json: bool = True) -> requests.Response:
+def _request(url: str, *, method: str = "GET", body=None, accept_json: bool = True, auth=None) -> requests.Response:
     host = urlparse(url).netloc
     headers = HEADERS if accept_json else {**HEADERS, "Accept": "text/html,application/xml"}
+
+    def send():
+        return requests.request(method, url, json=body, timeout=TIMEOUT, headers=headers, auth=auth)
+
     try:
-        response = requests.request(method, url, json=body, timeout=TIMEOUT, headers=headers)
+        response = send()
         if response.status_code == 429:  # One polite retry; some boards limit short bursts.
             time.sleep(3)
-            response = requests.request(method, url, json=body, timeout=TIMEOUT, headers=headers)
+            response = send()
     except requests.RequestException as exc:
         raise SourceError(f"Could not reach {host}.") from exc
+    if response.status_code in (401, 403) and auth is not None:
+        raise SourceError(f"{host} refused the API key. Check it in the server settings.")
     if response.status_code == 404:
         raise SourceError("No job board was found at that address.")
     if response.status_code == 429:
@@ -70,8 +78,8 @@ def _request(url: str, *, method: str = "GET", body=None, accept_json: bool = Tr
     return response
 
 
-def get_json(url: str, *, method: str = "GET", body=None):
-    response = _request(url, method=method, body=body)
+def get_json(url: str, *, method: str = "GET", body=None, auth=None):
+    response = _request(url, method=method, body=body, auth=auth)
     try:
         return response.json()
     except ValueError as exc:
@@ -518,16 +526,36 @@ def fetch_board(board_key: str, slug: str, roles: List[str]) -> List[dict]:
 
 
 @dataclass(frozen=True)
+class Search:
+    """What a scan looks for. `keys` holds the API keys that are set, by setting name."""
+
+    roles: List[str]
+    places: List[str] = field(default_factory=list)
+    keys: Dict[str, str] = field(default_factory=dict)
+    # The user's own country, for feeds that need one when no place names a country.
+    home: str = ""
+
+    def towns(self) -> List[str]:
+        """The places to search in by name: everything but "Remote"."""
+        return [p for p in self.places if p.strip().lower() != geo.REMOTE]
+
+
+@dataclass(frozen=True)
 class Feed:
     key: str
     label: str
-    # (target roles, cached GET) -> jobs. Results are kept only when the title fits a role.
-    fetch: Callable[[List[str], Callable[[str], object]], List[dict]]
+    # (search, cached getter) -> jobs. Results are kept only when the title fits a role.
+    fetch: Callable[[Search, Callable[..., object]], List[dict]]
+    # Settings that must all be set for the feed to run, e.g. its API key.
+    keys: Tuple[str, ...] = ()
+
+    def ready(self, keys: Dict[str, str]) -> bool:
+        return all(keys.get(name) for name in self.keys)
 
 
-def _remotive(roles, get):
+def _remotive(search, get):
     jobs = []
-    for role in roles[:3]:
+    for role in search.roles[:3]:
         for item in get(f"https://remotive.com/api/remote-jobs?search={requests.utils.quote(role)}&limit=100").get("jobs", []):
             jobs.append(make_job("remotive", "Remotive", item["id"], item.get("title"), item.get("company_name"),
                                  item.get("candidate_required_location") or "Remote", item.get("url"),
@@ -535,7 +563,7 @@ def _remotive(roles, get):
     return jobs
 
 
-def _remoteok(roles, get):
+def _remoteok(search, get):
     # The first element is the API's terms of use, not a job.
     return [
         make_job("remoteok", "RemoteOK", item["id"], item.get("position"), item.get("company"),
@@ -545,9 +573,9 @@ def _remoteok(roles, get):
     ]
 
 
-def _himalayas(roles, get):
+def _himalayas(search, get):
     jobs = []
-    for role in roles[:3]:
+    for role in search.roles[:3]:
         for item in get(f"https://himalayas.app/jobs/api/search?q={requests.utils.quote(role)}").get("jobs", []):
             jobs.append(make_job("himalayas", "Himalayas", item.get("guid") or _stable_id(item.get("applicationLink", "")),
                                  item.get("title"), item.get("companyName"),
@@ -556,9 +584,9 @@ def _himalayas(roles, get):
     return jobs
 
 
-def _jobicy(roles, get):
+def _jobicy(search, get):
     jobs = []
-    for role in roles[:3]:
+    for role in search.roles[:3]:
         for item in get(f"https://jobicy.com/api/v2/remote-jobs?count=50&tag={requests.utils.quote(role)}").get("jobs", []):
             jobs.append(make_job("jobicy", "Jobicy", item["id"], html.unescape(item.get("jobTitle") or ""),
                                  item.get("companyName"), item.get("jobGeo") or "Remote", item.get("url"),
@@ -566,7 +594,7 @@ def _jobicy(roles, get):
     return jobs
 
 
-def _arbeitnow(roles, get):
+def _arbeitnow(search, get):
     jobs = []
     for page in (1, 2):
         for item in get(f"https://www.arbeitnow.com/api/job-board-api?page={page}").get("data", []):
@@ -578,13 +606,66 @@ def _arbeitnow(roles, get):
     return jobs
 
 
-def _workingnomads(roles, get):
+def _workingnomads(search, get):
     return [
         make_job("workingnomads", "Working Nomads", _stable_id(item.get("url", "")), item.get("title"),
                  item.get("company_name"), item.get("location") or "Remote", item.get("url"),
                  html_to_text(item.get("description")))
         for item in get("https://www.workingnomads.com/api/exposed_jobs/")
     ]
+
+
+# --- Feeds that need a free API key ---
+
+
+def _adzuna(search, get):
+    countries = geo.adzuna_countries(search.places, search.home)
+    if not countries:
+        raise SourceError("Adzuna searches one country at a time. Add a country to your scan locations.")
+    app = f"app_id={search.keys['adzuna_app_id']}&app_key={search.keys['adzuna_app_key']}"
+    jobs = []
+    for country in countries[:3]:
+        for role in search.roles[:3]:
+            query = f"what_phrase={requests.utils.quote(role)}&results_per_page=50&content-type=application/json"
+            data = get(f"https://api.adzuna.com/v1/api/jobs/{country}/search/1?{app}&{query}",
+                       cache_key=f"adzuna|{country}|{role}")
+            for item in data.get("results", []):
+                jobs.append(make_job("adzuna", "Adzuna", item.get("id"), html_to_text(item.get("title")),
+                                     (item.get("company") or {}).get("display_name"),
+                                     (item.get("location") or {}).get("display_name"), item.get("redirect_url"),
+                                     html_to_text(item.get("description"))))
+    return jobs
+
+
+def _jooble(search, get):
+    jobs = []
+    for role in search.roles[:3]:
+        for town in search.towns()[:3] or [""]:
+            data = get(f"https://jooble.org/api/{search.keys['jooble_api_key']}", method="POST",
+                       body={"keywords": role, "location": town}, cache_key=f"jooble|{role}|{town}")
+            for item in data.get("jobs", []):
+                jobs.append(make_job("jooble", "Jooble", item.get("id") or _stable_id(item.get("link", "")),
+                                     html_to_text(item.get("title")), item.get("company"), item.get("location"),
+                                     item.get("link"), html_to_text(item.get("snippet"))))
+    return jobs
+
+
+def _reed(search, get):
+    """UK jobs only, so it runs when no places are set or one of them is in the UK."""
+    uk = geo.country_of("United Kingdom")
+    in_uk = [town for town in search.towns() if geo.location_fits(town, ["United Kingdom"])]
+    if search.towns() and not in_uk:
+        return []
+    jobs = []
+    for role in search.roles[:3]:
+        for town in [t for t in in_uk if geo.country_of(t) is not uk][:2] or [""]:
+            where = f"&locationName={requests.utils.quote(town)}" if town else ""
+            data = get(f"https://www.reed.co.uk/api/1.0/search?keywords={requests.utils.quote(role)}&resultsToTake=100{where}",
+                       auth=(search.keys["reed_api_key"], ""))
+            for item in data.get("results", []):
+                jobs.append(make_job("reed", "Reed", item.get("jobId"), item.get("jobTitle"), item.get("employerName"),
+                                     item.get("locationName"), item.get("jobUrl"), html_to_text(item.get("jobDescription"))))
+    return jobs
 
 
 FEEDS: Dict[str, Feed] = {
@@ -596,22 +677,33 @@ FEEDS: Dict[str, Feed] = {
         Feed("jobicy", "Jobicy", _jobicy),
         Feed("arbeitnow", "Arbeitnow", _arbeitnow),
         Feed("workingnomads", "Working Nomads", _workingnomads),
+        Feed("adzuna", "Adzuna", _adzuna, ("adzuna_app_id", "adzuna_app_key")),
+        Feed("jooble", "Jooble", _jooble, ("jooble_api_key",)),
+        Feed("reed", "Reed", _reed, ("reed_api_key",)),
     )
 }
 
 
-def fetch_feed(feed_key: str, roles: List[str], cache: Optional[Cache] = None) -> List[dict]:
-    def cached_get(url: str):
+def ready_feeds(keys: Dict[str, str]) -> List[Feed]:
+    """The feeds that can run: every keyless one, and keyed ones whose keys are set."""
+    return [feed for feed in FEEDS.values() if feed.ready(keys)]
+
+
+def fetch_feed(feed_key: str, search: Search, cache: Optional[Cache] = None) -> List[dict]:
+    def cached_get(url: str, *, method: str = "GET", body=None, auth=None, cache_key: Optional[str] = None):
+        # Keyed feeds pass a cache_key so their API keys never land in the cache table.
+        key = cache_key or url
         if cache is not None:
-            hit = cache.get(url, FEED_CACHE_SECONDS)
+            hit = cache.get(key, FEED_CACHE_SECONDS)
             if hit is not None:
                 return json.loads(hit)
-        data = get_json(url)
+        data = get_json(url, method=method, body=body, auth=auth)
         if cache is not None:
-            cache.put(url, json.dumps(data))
+            cache.put(key, json.dumps(data))
         return data
 
-    return [job for job in FEEDS[feed_key].fetch(roles, cached_get) if job["title"] and title_fits(job["title"], roles)]
+    roles = search.roles
+    return [job for job in FEEDS[feed_key].fetch(search, cached_get) if job["title"] and title_fits(job["title"], roles)]
 
 
 # --- Everything at once ---
@@ -626,22 +718,25 @@ def _dedupe_key(job: dict) -> Tuple[str, str]:
 
 def fetch_all(
     companies: List[Tuple[str, str]],
-    roles: List[str],
-    feeds: Iterable[str] = tuple(FEEDS),
+    search: Search,
+    feeds: Optional[Iterable[str]] = None,
     cache: Optional[Cache] = None,
 ) -> Tuple[List[dict], Dict[str, str]]:
     """
-    Every watched company board and search feed, read in parallel.
+    Every watched company board and search feed, read in parallel. `feeds`
+    defaults to every feed that can run with the keys in `search`.
 
     Returns the jobs (a posting found on several sources kept once, company
     boards first) and a status per source: "<n> jobs" or the error.
     """
+    roles = search.roles
+    feeds = [feed.key for feed in ready_feeds(search.keys)] if feeds is None else feeds
     work: List[Tuple[str, Callable[[], List[dict]]]] = [
         (f"{BOARDS[key].label}: {slug}", lambda key=key, slug=slug: fetch_board(key, slug, roles))
         for key, slug in companies
         if key in BOARDS
     ]
-    work += [(FEEDS[key].label, lambda key=key: fetch_feed(key, roles, cache)) for key in feeds if key in FEEDS]
+    work += [(FEEDS[key].label, lambda key=key: fetch_feed(key, search, cache)) for key in feeds if key in FEEDS]
 
     def run(item):
         name, call = item

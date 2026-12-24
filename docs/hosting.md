@@ -44,6 +44,16 @@ Hosted users can't use the Edge discovery, so jobs come from public job-board AP
 
 - **Companies to watch** (Profile tab): paste a careers-page link on Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Recruitee, Pinpoint, Personio, Rippling, Breezy or Workday. The board is read once before it's saved, so a bad link is refused. Up to 50 per user.
 - **Job feeds**: every scan also searches Remotive, RemoteOK, Himalayas, Jobicy, Arbeitnow and Working Nomads for the user's target roles. Feed answers are cached for 6 hours in the `source_cache` table and shared by all users, so each feed is called a few times a day at most.
+- **Feeds that need a key** run only once their keys are set as environment variables. Each has a free tier; sign up, then `vercel env add <NAME> production --value <key>` and redeploy. Locally, put them in `.env`.
+
+  | Feed | Variables | Sign up | Covers |
+  |---|---|---|---|
+  | Adzuna | `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` | https://developer.adzuna.com | 19 countries, searched one at a time: the countries in the user's locations, else their own country |
+  | Jooble | `JOOBLE_API_KEY` | https://jooble.org/api/about | Worldwide, searched by each place the user lists |
+  | Reed | `REED_API_KEY` | https://www.reed.co.uk/developers/jobseeker | UK only; skipped when the user's locations are all outside the UK |
+
+  Keys never reach the cache table: these feeds cache under the search, not the URL.
+- **Only jobs in** (Profile → Search): the places a user wants to work, e.g. `Canada, Remote`. A scan keeps jobs whose location names one of them under any common spelling (`src/Agent/places.py`: "UK" for "United Kingdom", "Toronto, ON" for Canada). `Remote` keeps remote jobs open to anyone; a remote job limited to a region is kept only if that region is listed. Jobs with no location are kept. Empty keeps everything.
 - **Scan for jobs** (header button) runs a scan now. A scan scores every job against the user's CV and saves those at or above their minimum match score, like the local discovery.
 - **Daily scan**: `vercel.json` declares the `scans` schedule, which runs `daily_scan` in `src/api/scheduled.py` at 06:00 UTC for every user with a CV and target roles. It's a private service, so it has no URL and needs no secret. Check its runs with `vercel schedules executions list scans.daily-scan`, or run it now with `vercel schedules invoke scans.daily-scan`.
 
@@ -92,7 +102,7 @@ Every draft is recorded in `ai_usage` before the model is called, priced at the 
 - **CVs** are capped at 4 MB, under Vercel's 4.5 MB request limit. Profile fields have length limits.
 - **The daily scan** starts with the users who've waited longest, and stops starting new scans after 240 s, inside the 300 s function limit. Whoever is left goes first the next day.
 - **Security headers** (`vercel.json` → `headers`): a Content-Security-Policy that allows only this site, Clerk (`*.clerk.accounts.dev`, `*.protect.clerk.com`, `img.clerk.com`), Cloudflare's challenge and Google Fonts. Also `frame-ancestors 'none'` and `X-Frame-Options: DENY` against clickjacking, `nosniff`, a referrer policy and a permissions policy. **When you move Clerk to a production instance on your own domain, add its Frontend API host (`clerk.<your-domain>`) to `script-src` and `connect-src`.** Otherwise sign-in stops loading.
-- **Privacy notice:** `frontend/public/privacy.html`, linked from the sign-in screen and the Profile tab.
+- **Privacy notice:** `frontend/public/privacy.html`, linked from the sign-in screen and the Profile tab. Set `PRIVACY_CONTACT` to an email address or an `https://` link to show where people can ask about their data. Until it's set, that section stays hidden.
 
 ## Not done yet
 

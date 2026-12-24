@@ -761,6 +761,10 @@ async def fill_known_fields(page, contact, recurring_answers=None, session: Opti
                     continue
                 value = match_field_to_value(field_text, contact)
                 if value == "__UPLOAD_CV__":
+                    existing = await attached_file_name(input_element)
+                    if existing:
+                        filled.append(f"{field_text.strip()[:40]} -> [kept {existing}]")
+                        continue
                     if not cv_path:
                         skipped.append(f"{field_text.strip()[:40]} -> [no CV uploaded in Profile]")
                         continue
@@ -1328,6 +1332,31 @@ async def _dialog_scope(page):
         except Exception:
             continue
     return page
+
+
+# A file the site already holds for an upload, e.g. the resume from the
+# applicant's profile on the job site: its name is shown beside the input.
+# Keep in step with attachedFileName in extension/filler.js.
+ATTACHED_FILE_JS = r"""
+(input) => {
+  const group = input.closest('[role="group"], fieldset, .file-upload, .field');
+  if (!group) return '';
+  for (const node of group.querySelectorAll('*')) {
+    if (node.children.length || /filetype|accept/i.test(node.className || '')) continue;
+    const text = (node.textContent || '').replace(/\s+/g, ' ').trim();
+    if (text.length <= 120 && /\S\.(?:pdf|docx?|rtf|txt|odt|pages)\b/i.test(text)) return text;
+  }
+  return '';
+}
+"""
+
+
+async def attached_file_name(input_element) -> str:
+    """The name of a file the site already shows for this upload, or ""."""
+    try:
+        return await input_element.evaluate(ATTACHED_FILE_JS) or ""
+    except Exception:
+        return ""
 
 
 async def page_asks_for_cover_letter(page) -> bool:

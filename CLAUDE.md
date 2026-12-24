@@ -39,7 +39,7 @@ Restart uvicorn after Python file changes (project is often run without `--reloa
 ### High-level flow (current)
 
 1. **Profile** — Single SQLite row (`Profile` in `src/api/models.py`): CV path, contact, target roles, min match score, recurring answers. Edited via UI + `/profile` API.
-2. **Discovery** — `src/Agent/scraper.py` (`search_all_boards`, local Edge only) plus `src/Agent/job_sources.py` (both modes: watched company boards on 11 applicant-tracking systems and 6 public job feeds, plain HTTPS) → `pipeline.group_by_posting` → `job_scorer.score_job` → filter → `save_job`. Hosted users scan with `POST /discovery/scan`; Vercel runs `src/api/scheduled.py` daily. To add a source, add a `Board` or `Feed` to `job_sources.py` and a canned-answer test in `tests/test_job_sources.py`.
+2. **Discovery** — `src/Agent/scraper.py` (`search_all_boards`, local Edge only) plus `src/Agent/job_sources.py` (both modes: watched company boards on 11 applicant-tracking systems, 6 public job feeds and 3 feeds that run once their API key is set, plain HTTPS) → location filter (`places.location_fits`, the profile's `scan_locations`) → `pipeline.group_by_posting` → `job_scorer.score_job` → filter → `save_job`. Hosted users scan with `POST /discovery/scan`; Vercel runs `src/api/scheduled.py` daily. To add a source, add a `Board` or `Feed` to `job_sources.py` and a canned-answer test in `tests/test_job_sources.py`.
 3. **Apply** — `application_runner.apply_to_job` (headed Edge, persistent `browser_profile/app_session`) → `form_filler.advance_application`.
 4. **Review** — Blockers stored in `answers` table; frontend `DiffReviewModal`; `POST /automation/apply/{id}/answers` then **Continue**.
 5. **Learn** — User-typed answers → `learned_answers` (except cover letter).

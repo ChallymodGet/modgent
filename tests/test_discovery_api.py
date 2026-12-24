@@ -9,8 +9,8 @@ from src.api import discovery
 from src.api.models import Job, Task, get_or_create_profile
 
 
-def designer_job(job_id, title="Product Designer", description="Figma prototyping research", company="Acme"):
-    return job_sources.make_job("greenhouse", "Greenhouse", job_id, title, company, "Remote", f"https://x/{job_id}", description)
+def designer_job(job_id, title="Product Designer", description="Figma prototyping research", company="Acme", location="Remote"):
+    return job_sources.make_job("greenhouse", "Greenhouse", job_id, title, company, location, f"https://x/{job_id}", description)
 
 
 @pytest.fixture
@@ -86,8 +86,8 @@ def ready_profile(session, monkeypatch):
 def test_scan_scores_saves_and_records_a_task(client, session, ready_profile, boards, monkeypatch):
     seen = {}
 
-    def fake_fetch_all(companies, roles, feeds=tuple(job_sources.FEEDS), cache=None):
-        seen.update(companies=companies, roles=roles, cache=cache)
+    def fake_fetch_all(companies, search, feeds=None, cache=None):
+        seen.update(companies=companies, roles=search.roles, cache=cache)
         return [designer_job(1), designer_job(2, title="Accountant", description="ledgers")], {
             "Greenhouse: acme": "2 jobs", "Remotive": "Could not reach remotive.com.",
         }
@@ -144,3 +144,33 @@ def test_scheduled_scan_stops_in_time_and_puts_the_waiting_first(session, ready_
     results = discovery.scan_all_users(time_budget=240, clock=lambda: next(ticks))
     assert scanned[0] != "user_b" and len(scanned) == 2
     assert results["user_b"] == "skipped: out of time, first in line next run"
+
+
+def test_scan_keeps_only_jobs_in_the_users_places(client, session, ready_profile, monkeypatch):
+    seen = {}
+    ready_profile.scan_locations = "Canada, Remote"
+    ready_profile.country = "Canada"
+    session.add(ready_profile)
+    session.commit()
+
+    def fake_fetch_all(companies, search, feeds=None, cache=None):
+        seen["search"] = search
+        return [
+            designer_job(1, location="Toronto, ON"),
+            designer_job(2, location="Remote"),
+            designer_job(3, location="New York, NY"),
+        ], {"RemoteOK": "3 jobs"}
+
+    monkeypatch.setattr(job_sources, "fetch_all", fake_fetch_all)
+    task = client.post("/discovery/scan").json()
+    assert "found 2 job(s) in your locations (1 elsewhere skipped)" in task["result"]
+    assert seen["search"].places == ["Canada", "Remote"] and seen["search"].home == "Canada"
+    assert sorted(job.job_id for job in session.exec(select(Job)).all()) == ["greenhouse-1", "greenhouse-2"]
+
+
+def test_sources_list_keyed_feeds_only_when_their_key_is_set(client, monkeypatch):
+    from src.api.config import settings
+
+    assert "Reed" not in [f["label"] for f in client.get("/discovery/sources").json()["feeds"]]
+    monkeypatch.setattr(settings, "reed_api_key", "k")
+    assert "Reed" in [f["label"] for f in client.get("/discovery/sources").json()["feeds"]]

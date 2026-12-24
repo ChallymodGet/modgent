@@ -209,6 +209,8 @@ class Profile(SQLModel, table=True):
     location: str = ""
     country: str = ""
     job_search_location: str = "United States"
+    # Places scans keep jobs from, comma separated ("Canada, Remote"). Empty keeps every place.
+    scan_locations: str = ""
     target_roles: str = "Product Designer"
     min_match_score: int = 40
     recurring_answers_json: str = "{}"
@@ -261,6 +263,7 @@ class ProfileUpdate(BaseModel):
     location: Optional[ShortText] = None
     country: Optional[ShortText] = None
     job_search_location: Optional[ShortText] = None
+    scan_locations: Optional[ShortText] = None
     target_roles: Optional[Annotated[str, StringConstraints(max_length=1000)]] = None
     min_match_score: Optional[Annotated[int, PydanticField(ge=0, le=100)]] = None
     recurring_answers: Optional[BoundedAnswers] = None
@@ -275,6 +278,7 @@ class ProfileOut(BaseModel):
     location: str
     country: str
     job_search_location: str
+    scan_locations: str
     target_roles: str
     min_match_score: int
     recurring_answers: Dict[str, str]
@@ -310,6 +314,7 @@ def init_db(bind=None):
 _ADDED_COLUMNS = {
     "tasks": {"job_id": "VARCHAR", "progress": "VARCHAR"},
     "answers": {"choices": "VARCHAR", "kind": "VARCHAR"},
+    "profile": {"scan_locations": "VARCHAR NOT NULL DEFAULT ''"},
 }
 _OWNED_TABLES = ("jobs", "tasks", "learned_answers", "profile")
 
@@ -393,6 +398,7 @@ def get_or_create_profile(session: Session, user_id: str = LOCAL_USER) -> Profil
     profile = Profile(
         user_id=user_id,
         job_search_location=settings.job_search_location,
+        scan_locations=settings.scan_locations,
         target_roles=settings.target_roles,
         min_match_score=settings.min_match_score,
     )

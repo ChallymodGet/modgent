@@ -195,6 +195,36 @@ function wireDropdowns() {
   });
 }
 
+describe('fill: an upload the site already has', () => {
+  // Greenhouse's markup: the profile resume's name sits in the upload's group.
+  const upload = (inside) => `
+    <form><div role="group" aria-labelledby="up" class="file-upload">
+      <div id="up" class="label upload-label">Resume/CV<span class="required">*</span></div>
+      <div class="file-upload__wrapper">${inside}
+        <p class="file-upload__filetypes">Accepted file types: pdf, doc, docx, txt, rtf</p>
+      </div>
+      <label class="visually-hidden" for="resume">Attach</label><input id="resume" type="file">
+    </div></form>`;
+
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('keeps the resume the site already shows', async () => {
+    page(upload('<div class="file-upload__filename"><p>Ada Resume 2026.pdf</p><button aria-label="Remove file"></button></div>'));
+    const result = await filler.fill(data);
+    expect(document.getElementById('resume').files).toHaveLength(0);
+    expect(result.filled).toContain('Resume/CV (kept Ada Resume 2026.pdf)');
+  });
+
+  it('attaches the CV when the group only lists accepted file types', async () => {
+    page(upload(''));
+    const result = await filler.fill(data);
+    expect(document.getElementById('resume').files[0].name).toBe('Ada CV.pdf');
+    expect(result.filled).toContain('Resume/CV (CV attached)');
+  });
+});
+
 describe('fill: dropdowns', () => {
   it('opens each dropdown and picks the remembered answer, typing to search when needed', async () => {
     const { submitted, clicks } = page(`<form>

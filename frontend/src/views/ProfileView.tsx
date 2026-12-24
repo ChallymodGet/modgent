@@ -17,7 +17,7 @@ interface FieldSpec<K extends string> extends InputAttrs {
   label: string;
 }
 
-type ProfileKey = 'name' | 'email' | 'phone' | 'linkedin_url' | 'portfolio_url' | 'location' | 'country' | 'target_roles' | 'job_search_location' | 'min_match_score';
+type ProfileKey = 'name' | 'email' | 'phone' | 'linkedin_url' | 'portfolio_url' | 'location' | 'country' | 'target_roles' | 'job_search_location' | 'scan_locations' | 'min_match_score';
 
 const CONTACT_FIELDS: FieldSpec<ProfileKey>[] = [
   { key: 'name', label: 'Full Name' },
@@ -31,9 +31,12 @@ const CONTACT_FIELDS: FieldSpec<ProfileKey>[] = [
 
 const SEARCH_FIELDS: FieldSpec<ProfileKey>[] = [
   { key: 'target_roles', label: 'Target Roles (comma separated)' },
-  { key: 'job_search_location', label: 'Job Search Location' },
+  { key: 'scan_locations', label: 'Only Jobs In (comma separated)', placeholder: 'e.g. Canada, Remote' },
+  { key: 'job_search_location', label: 'Browser Search Location' },
   { key: 'min_match_score', label: 'Minimum Match Score (%)', type: 'number', min: 0, max: 100 },
 ];
+// The browser search runs only on your own machine (local mode).
+const HOSTED_SEARCH_FIELDS = SEARCH_FIELDS.filter(({ key }) => key !== 'job_search_location');
 
 // Keys match RecurringAnswers in src/api/models.py.
 const RECURRING_FIELDS: FieldSpec<string>[] = [
@@ -69,6 +72,8 @@ export function ProfileView({ hosted = false }: { hosted?: boolean }) {
 
   if (isLoading || !form) return <LoadingState />;
 
+  const searchFields = hosted ? HOSTED_SEARCH_FIELDS : SEARCH_FIELDS;
+
   const setField = (key: ProfileKey, value: string) => setForm((prev) => prev && { ...prev, [key]: value });
   const setRecurring = (key: string, value: string) =>
     setForm((prev) => prev && { ...prev, recurring_answers: { ...prev.recurring_answers, [key]: value } });
@@ -77,7 +82,7 @@ export function ProfileView({ hosted = false }: { hosted?: boolean }) {
     setIsSaving(true);
     setSaveMessage('');
     try {
-      const editable = Object.fromEntries([...CONTACT_FIELDS, ...SEARCH_FIELDS].map(({ key }) => [key, form[key]]));
+      const editable = Object.fromEntries([...CONTACT_FIELDS, ...searchFields].map(({ key }) => [key, form[key]]));
       await updateProfile({
         ...editable,
         min_match_score: Number(form.min_match_score) || 0,
@@ -131,8 +136,11 @@ export function ProfileView({ hosted = false }: { hosted?: boolean }) {
         <FieldGrid fields={CONTACT_FIELDS} values={form} onChange={setField} />
       </FormCard>
 
-      <FormCard title="Search">
-        <FieldGrid fields={SEARCH_FIELDS} values={form} onChange={setField} />
+      <FormCard
+        title="Search"
+        description="Scans keep only jobs in the places under Only Jobs In. Add Remote to include remote jobs open to anyone. Leave it empty to keep jobs from everywhere."
+      >
+        <FieldGrid fields={searchFields} values={form} onChange={setField} />
       </FormCard>
 
       <CompaniesCard />

@@ -37,6 +37,6 @@ button:disabled { opacity: 0.6; cursor: default; }
 .link { background: none; border: 0; padding: 0; color: var(--accent); }
 #result { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 10px; }
 #result h2 { margin: 0 0 4px; font-size: 12px; font-weight: 600; }
-#result ul { margin: 0 0 10px; padding-left: 16px; max-height: 140px; overflow: auto; color: var(--ink-soft); }
+#result ul { margin: 0 0 10px; padding-left: 16px; max-height: 140px; overflow: auto; color: var(--ink-soft); overflow-x: hidden; overflow-wrap: anywhere; }
 #result .error { color: var(--bad); }
 footer { margin-top: 10px; text-align: right; }

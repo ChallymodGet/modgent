@@ -25,6 +25,9 @@
   },
   "cases": [
     { "field": "email address", "expect": "ada@example.com" },
+    { "field": "are you legally entitled to work in canada?", "expect": "Yes" },
+    { "field": "do you have the right to work in the uk?", "expect": "Yes" },
+    { "field": "are you authorised to work in the uk?", "expect": "Yes" },
     { "field": "phone number", "expect": "+44 20 7946 0000" },
     { "field": "mobile", "expect": "+44 20 7946 0000" },
     { "field": "tell us about yourself", "expect": null },

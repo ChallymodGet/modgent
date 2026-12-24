@@ -47,10 +47,12 @@
 
   const YEARS_OF_EXPERIENCE = /\byears?\b.*\bexp|\bexp\w*\b.*\byears?\b|\bhow many years\b/;
 
+  const WORK_AUTHORIZATION = ['work eligib', 'authorized to work', 'authorised to work', 'legally eligible', 'eligible to work', 'entitled to work', 'right to work'];
+
   function matchRecurring(fieldText, recurring) {
     if (!recurring) return null;
     const pick = (key) => recurring[key] || null;
-    if (fieldText.includes('work eligib') || fieldText.includes('authorized to work') || fieldText.includes('legally eligible')) return pick('work_authorization');
+    if (WORK_AUTHORIZATION.some((phrase) => fieldText.includes(phrase))) return pick('work_authorization');
     if (fieldText.includes('sponsorship') || fieldText.includes('sponsor')) return pick('sponsorship_required');
     if (fieldText.includes('how did you hear') || fieldText.includes('how did you find')) return pick('how_heard');
     if (fieldText.includes('non-compete') || fieldText.includes('noncompete')) return pick('non_compete');
@@ -132,6 +134,29 @@
       if (value) clues.push(value);
     }
     return mergeIdentifiers(clues);
+  }
+
+  /** A short, human name for a field, for the popup's lists (matching uses fieldIdentifier). */
+  function displayName(el) {
+    const label = labelFor(el) || el.closest('label');
+    const candidates = [
+      textOf(label),
+      labelledBy(el),
+      collapse(el.getAttribute('aria-label') || ''),
+      collapse(el.getAttribute('placeholder') || ''),
+    ];
+    let name = candidates.find(Boolean) || fieldIdentifier(el);
+    // An upload's own label is often just its button ("Attach"); the field's name is in a heading above.
+    if (el.type === 'file' && /^(attach|upload|browse|choose)\b/i.test(name)) {
+      for (let node = el.parentElement, depth = 0; node && depth < 6; node = node.parentElement, depth += 1) {
+        const heading = textOf(node.previousElementSibling);
+        if (heading && heading.length <= 120) {
+          name = heading;
+          break;
+        }
+      }
+    }
+    return name.replace(/\s*\*\s*$/, '');
   }
 
   function radioQuestion(radio) {
@@ -243,6 +268,88 @@
     return [...groups.values()];
   }
 
+  // --- Typed-in dropdowns (react-select and similar) ---
+
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const CHOSEN = '[class*="single-value"], [class*="singleValue"], [class*="multi-value__label"], [class*="multiValue"]';
+
+  /** The visible box around a dropdown's input: what gets outlined, and where its chosen value shows. */
+  function widgetShell(el) {
+    let node = el.parentElement;
+    for (let depth = 0; node && depth < 6; depth += 1, node = node.parentElement) {
+      if (node.querySelector(`${CHOSEN}, [class*="placeholder"]`)) return node;
+    }
+    return el.parentElement || el;
+  }
+
+  /** What the dropdown currently shows as chosen, or ''. */
+  function widgetValue(el) {
+    return textOf(widgetShell(el).querySelector(CHOSEN)) || collapse(el.value);
+  }
+
+  function listedOptions(el) {
+    const doc = el.ownerDocument;
+    const id = el.getAttribute('aria-controls') || el.getAttribute('aria-owns');
+    const box = (id && doc.getElementById(id)) || doc;
+    return [...box.querySelectorAll('[role="option"], [class*="select__option"]')].filter(visible);
+  }
+
+  function matchingOption(options, wanted) {
+    const text = (option) => textOf(option).toLowerCase();
+    const head = wanted.split(',')[0].trim();
+    return (
+      options.find((option) => text(option) === wanted) ||
+      options.find((option) => text(option).startsWith(wanted)) ||
+      (head.length >= 3 ? options.find((option) => text(option).startsWith(head)) : undefined)
+    );
+  }
+
+  async function waitForMatch(el, wanted, ms) {
+    for (let waited = 0; ; waited += 100) {
+      const match = matchingOption(listedOptions(el), wanted);
+      if (match || waited >= ms) return match;
+      await sleep(100);
+    }
+  }
+
+  /** A key press and release: some dropdowns (Greenhouse's) only react to the release. */
+  function pressKey(el, key, keyCode) {
+    for (const type of ['keydown', 'keyup']) {
+      el.dispatchEvent(new KeyboardEvent(type, { key, code: key, keyCode, which: keyCode, bubbles: true, cancelable: true }));
+    }
+  }
+
+  /**
+   * Opens the dropdown, picks the option matching `desired`, and returns its text.
+   * Typing filters searchable ones (such as a location). With no match it closes
+   * the list untouched and returns null.
+   */
+  async function pickFromWidget(el, desired) {
+    const wanted = collapse(desired).toLowerCase();
+    el.focus();
+    pressKey(el, 'ArrowDown', 40);
+    let match = await waitForMatch(el, wanted, 800);
+    let typed = false;
+    if (!match && !el.readOnly) {
+      setValue(el, desired);
+      pressKey(el, 'End', 35); // a key release tells such dropdowns to show what matches
+      typed = true;
+      match = await waitForMatch(el, wanted, 3000);
+    }
+    if (!match) {
+      if (typed) setValue(el, '');
+      pressKey(el, 'Escape', 27);
+      el.blur();
+      return null;
+    }
+    const picked = textOf(match);
+    match.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    match.click();
+    await sleep(50);
+    el.blur();
+    return picked;
+  }
+
   /** Runs fn on each item; one odd field must not stop the rest of the form. */
   function eachSafely(items, fn) {
     for (const item of items) {
@@ -260,35 +367,34 @@
    * Fills empty fields from `data` (contact, recurring_answers, learned, cv) and
    * outlines required fields still blank. Returns what it did, for the popup.
    */
-  function fill(data, root = document) {
+  async function fill(data, root = document) {
     clearMarks(root);
     const filled = [];
     const needsYou = [];
-    const note = (list, question) => {
-      const text = collapse(question).slice(0, 120);
+    const widgets = [];
+    const note = (list, name) => {
+      let text = collapse(name).replace(/\s*\*\s*$/, '');
+      if (text.length > 90) text = `${text.slice(0, 89).trimEnd()}…`;
       if (text && !list.includes(text)) list.push(text);
     };
     const file = cvFile(data.cv);
 
     eachSafely(root.querySelectorAll('input, textarea'), (el) => {
-      if (!isTextField(el) || el.disabled || el.readOnly || !visible(el)) return;
+      // aria-hidden inputs are a widget's own bookkeeping (react-select's required check), not a question.
+      if (!isTextField(el) || el.disabled || el.getAttribute('aria-hidden') === 'true' || !visible(el)) return;
+      // Dropdowns are opened one at a time below, after the plain fields.
+      if (isWidget(el)) return void widgets.push(el);
+      if (el.readOnly) return;
       const question = fieldIdentifier(el);
-      if (isWidget(el)) {
-        if (looksRequired(el)) {
-          mark(el, 'needs-you');
-          note(needsYou, question);
-        }
-        return;
-      }
       if (collapse(el.value)) return; // Never overwrite what's there.
       const value = question ? desiredValue(question, data) : null;
       if (value) {
         setValue(el, value);
         mark(el, 'filled', value);
-        note(filled, question);
+        note(filled, displayName(el));
       } else if (looksRequired(el)) {
         mark(el, 'needs-you');
-        note(needsYou, question);
+        note(needsYou, displayName(el));
       }
     });
 
@@ -299,9 +405,9 @@
       if (file) {
         attachFile(el, file);
         mark(el.closest('label, div') || el, 'filled', file.name);
-        note(filled, `${question} (CV attached)`);
+        note(filled, `${displayName(el)} (CV attached)`);
       } else {
-        note(needsYou, `${question} (no CV uploaded in ModGent)`);
+        note(needsYou, `${displayName(el)} (no CV uploaded in ModGent)`);
       }
     });
 
@@ -312,10 +418,10 @@
       const value = question ? desiredValue(question, data) : null;
       if (value && chooseOption(el, value)) {
         mark(el, 'filled', collapse(el.options[el.selectedIndex].text));
-        note(filled, question);
+        note(filled, displayName(el));
       } else if (looksRequired(el)) {
         mark(el, 'needs-you');
-        note(needsYou, question);
+        note(needsYou, displayName(el));
       }
     });
 
@@ -334,6 +440,24 @@
         note(needsYou, question);
       }
     });
+
+    for (const el of widgets) {
+      try {
+        if (widgetValue(el)) continue; // Never change a choice already made.
+        const question = fieldIdentifier(el);
+        const value = question ? desiredValue(question, data) : null;
+        const picked = value ? await pickFromWidget(el, value) : null;
+        if (picked) {
+          mark(widgetShell(el), 'filled', picked);
+          note(filled, displayName(el));
+        } else if (looksRequired(el)) {
+          mark(widgetShell(el), 'needs-you');
+          note(needsYou, displayName(el));
+        }
+      } catch (error) {
+        console.warn('ModGent skipped a field:', error);
+      }
+    }
 
     return { filled, needsYou, frame: location.hostname };
   }
@@ -356,7 +480,12 @@
     const setByUs = (el, value) => el.getAttribute(`${MARK}-value`) === value;
 
     root.querySelectorAll('input, textarea').forEach((el) => {
-      if (!isTextField(el) || isWidget(el) || !visible(el)) return;
+      if (!isTextField(el) || !visible(el)) return;
+      if (isWidget(el)) {
+        const chosen = widgetValue(el);
+        if (chosen && !setByUs(widgetShell(el), chosen)) add(fieldIdentifier(el), chosen);
+        return;
+      }
       const value = collapse(el.value);
       if (value && !setByUs(el, value)) add(fieldIdentifier(el), value);
     });

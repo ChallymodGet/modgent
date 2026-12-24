@@ -281,11 +281,17 @@ def desired_field_value(field_text: str, contact: Dict, recurring_answers: Optio
 _YEARS_OF_EXPERIENCE = re.compile(r"\byears?\b.*\bexp|\bexp\w*\b.*\byears?\b|\bhow many years\b")
 
 
+_WORK_AUTHORIZATION = (
+    "work eligib", "authorized to work", "authorised to work", "legally eligible",
+    "eligible to work", "entitled to work", "right to work",
+)
+
+
 def match_recurring_question(field_text: str, recurring_answers: Dict) -> Optional[str]:
     """
     Matches field text to pre-filled logistics answers.
     """
-    if "work eligib" in field_text or "authorized to work" in field_text or "legally eligible" in field_text:
+    if any(phrase in field_text for phrase in _WORK_AUTHORIZATION):
         return recurring_answers.get("work_authorization")
 
     if "sponsorship" in field_text or "sponsor" in field_text:

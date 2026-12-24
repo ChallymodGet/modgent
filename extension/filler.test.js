@@ -77,9 +77,9 @@ describe('fill', () => {
     document.body.innerHTML = '';
   });
 
-  it('fills what it knows, keeps what is there, and never submits', () => {
+  it('fills what it knows, keeps what is there, and never submits', async () => {
     const { submitted, clicks } = page(APPLICATION);
-    const result = filler.fill(data);
+    const result = await filler.fill(data);
 
     expect(document.getElementById('first').value).toBe('Ada');
     expect(document.getElementById('last').value).toBe('Lovelace');
@@ -95,8 +95,8 @@ describe('fill', () => {
     expect(resume.files[0].name).toBe('Ada CV.pdf');
 
     expect(result.needsYou).toEqual(expect.arrayContaining([
-      expect.stringContaining('why do you want to work here'),
-      expect.stringContaining('preferred team'),
+      'Why do you want to work here?',
+      'Preferred team',
     ]));
     expect(document.getElementById('why').getAttribute('data-modgent')).toBe('needs-you');
     expect(document.getElementById('email').getAttribute('data-modgent')).toBe('filled');
@@ -105,35 +105,142 @@ describe('fill', () => {
     expect(clicks).not.toHaveBeenCalled();
   });
 
-  it('tells frameworks about the change, as typing would', () => {
+  it('tells frameworks about the change, as typing would', async () => {
     page('<form><label for="e">Email</label><input id="e" type="email"></form>');
     const seen = [];
     const input = document.getElementById('e');
     input.addEventListener('input', () => seen.push('input'));
     input.addEventListener('change', () => seen.push('change'));
-    filler.fill(data);
+    await filler.fill(data);
     expect(seen).toEqual(['input', 'change']);
   });
 
-  it('reports the missing CV instead of attaching nothing', () => {
+  it('lists fields by their visible label, not by every clue it matched on', async () => {
+    page(`<form>
+      <div><label for="question_8885539006">Can you briefly summarize your experience?*</label>
+        <textarea id="question_8885539006" name="question_8885539006" required></textarea></div>
+      <div><label for="phone">Phone*</label>
+        <div><span>Nigeria +234</span><ul><li>Afghanistan+93</li><li>Albania+355</li></ul></div>
+        <input id="phone" name="phone" type="tel"></div>
+    </form>`);
+    const result = await filler.fill(data);
+    expect(result.needsYou).toEqual(['Can you briefly summarize your experience?']);
+    expect(result.filled).toEqual(['Phone']);
+  });
+
+  it('reports the missing CV instead of attaching nothing', async () => {
     page('<form><label for="r">Resume *</label><input id="r" type="file" required></form>');
-    const result = filler.fill({ ...data, cv: null });
+    const result = await filler.fill({ ...data, cv: null });
     expect(result.needsYou[0]).toContain('no CV uploaded');
   });
 
-  it('clears its old marks when run again', () => {
+  it('clears its old marks when run again', async () => {
     page('<form><label for="w">Why us? *</label><textarea id="w" required></textarea></form>');
-    filler.fill(data);
+    await filler.fill(data);
     document.getElementById('w').value = 'Because';
-    filler.fill(data);
+    await filler.fill(data);
     expect(document.getElementById('w').hasAttribute('data-modgent')).toBe(false);
   });
 });
 
+/**
+ * A stand-in for react-select, as Greenhouse uses: a combobox input whose
+ * options appear in a listbox when opened (or, if searchable, once typed into)
+ * and whose choice shows in a single-value element.
+ */
+function dropdown(id, label, options, { searchable = false, required = true } = {}) {
+  return `<div class="select__container">
+    <label for="${id}">${label}${required ? ' *' : ''}</label>
+    <div class="select__control"><div class="select__value-container">
+      <div class="select__placeholder">Select...</div>
+      <input id="${id}" role="combobox" aria-autocomplete="list" aria-controls="${id}-list" ${required ? 'aria-required="true"' : ''}
+        data-options="${options.join('|')}" data-searchable="${searchable}">
+    </div></div>
+    <div id="${id}-list" role="listbox"></div>
+    <input ${required ? 'required' : ''} tabindex="-1" aria-hidden="true" value="">
+  </div>`;
+}
+
+function wireDropdowns() {
+  document.querySelectorAll('[role="combobox"][data-options]').forEach((input) => {
+    const list = document.getElementById(input.getAttribute('aria-controls'));
+    const shell = input.closest('.select__container');
+    const render = (filter) => {
+      list.innerHTML = '';
+      input.dataset.options.split('|')
+        .filter((text) => text.toLowerCase().includes(filter.toLowerCase()))
+        .forEach((text) => {
+          const option = document.createElement('div');
+          option.setAttribute('role', 'option');
+          option.className = 'select__option';
+          option.textContent = text;
+          option.addEventListener('click', () => {
+            shell.querySelector('.select__placeholder')?.remove();
+            const chosen = document.createElement('div');
+            chosen.className = 'select__single-value';
+            chosen.textContent = text;
+            input.before(chosen);
+            input.value = '';
+            list.innerHTML = '';
+          });
+          list.append(option);
+        });
+    };
+    // Like Greenhouse: the list opens on the key's release, not its press.
+    input.addEventListener('keyup', (event) => {
+      if (event.key === 'ArrowDown' && input.dataset.searchable !== 'true') render('');
+      if (event.key === 'Escape') list.innerHTML = '';
+    });
+    input.addEventListener('input', () => setTimeout(() => render(input.value), 150)); // a search that answers later
+  });
+}
+
+describe('fill: dropdowns', () => {
+  it('opens each dropdown and picks the remembered answer, typing to search when needed', async () => {
+    const { submitted, clicks } = page(`<form>
+      ${dropdown('auth', 'Are you legally authorized to work in the UK?', ['Yes', 'No'])}
+      ${dropdown('city', 'Location', ['London, England, United Kingdom', 'Londonderry, Northern Ireland'], { searchable: true })}
+      ${dropdown('colour', 'Favourite colour', ['Red', 'Blue'])}
+      <button type="submit">Submit</button>
+    </form>`);
+    wireDropdowns();
+
+    const result = await filler.fill(data);
+
+    expect(document.querySelector('#auth').closest('.select__container').querySelector('.select__single-value').textContent).toBe('Yes');
+    expect(document.querySelector('#city').closest('.select__container').querySelector('.select__single-value').textContent)
+      .toBe('London, England, United Kingdom');
+    expect(result.filled).toEqual(['Are you legally authorized to work in the UK?', 'Location']);
+    expect(result.needsYou).toEqual(['Favourite colour']);
+    expect(document.getElementById('colour-list').children).toHaveLength(0); // closed again, nothing chosen
+    expect(submitted).not.toHaveBeenCalled();
+    expect(clicks).not.toHaveBeenCalled();
+  });
+
+  it('leaves a dropdown that already has a choice alone', async () => {
+    page(`<form>${dropdown('auth', 'Are you legally authorized to work in the UK?', ['Yes', 'No'])}</form>`);
+    wireDropdowns();
+    document.querySelector('#auth').before(Object.assign(document.createElement('div'), { className: 'select__single-value', textContent: 'No' }));
+    const result = await filler.fill(data);
+    expect(result.filled).toEqual([]);
+    expect(document.getElementById('auth-list').children).toHaveLength(0);
+  });
+
+  it('saves a dropdown answer the user picked', async () => {
+    page(`<form>${dropdown('colour', 'Favourite colour', ['Red', 'Blue'])}</form>`);
+    wireDropdowns();
+    await filler.fill(data);
+    const input = document.getElementById('colour');
+    input.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowDown', bubbles: true }));
+    document.querySelector('#colour-list [role="option"]').click();
+    expect(filler.harvest(data)).toEqual([{ question: expect.stringContaining('favourite colour'), answer: 'Red' }]);
+  });
+});
+
 describe('harvest', () => {
-  it('returns only answers the user gave where the filler had none', () => {
+  it('returns only answers the user gave where the filler had none', async () => {
     page(APPLICATION);
-    filler.fill(data);
+    await filler.fill(data);
     document.getElementById('why').value = 'I love the product.';
     document.querySelector('input[name="gender"][value="f"]').checked = true;
 
@@ -141,9 +248,9 @@ describe('harvest', () => {
     expect(items).toEqual([{ question: expect.stringContaining('why do you want to work here'), answer: 'I love the product.' }]);
   });
 
-  it('keeps an answer the user changed after the filler set it', () => {
+  it('keeps an answer the user changed after the filler set it', async () => {
     page('<form><label for="n">What is your notice period?</label><input id="n"></form>');
-    filler.fill(data);
+    await filler.fill(data);
     const input = document.getElementById('n');
     input.value = 'Two weeks';
     // A remembered answer exists for this question, so it is not offered again.

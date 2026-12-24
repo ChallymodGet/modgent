@@ -213,6 +213,8 @@ class Profile(SQLModel, table=True):
     scan_locations: str = ""
     target_roles: str = "Product Designer"
     min_match_score: int = 40
+    # Email the jobs each daily scan finds to `email`. Opt-in.
+    email_digest: bool = False
     recurring_answers_json: str = "{}"
     cv_path: str = ""
     cv_filename: str = ""
@@ -266,6 +268,7 @@ class ProfileUpdate(BaseModel):
     scan_locations: Optional[ShortText] = None
     target_roles: Optional[Annotated[str, StringConstraints(max_length=1000)]] = None
     min_match_score: Optional[Annotated[int, PydanticField(ge=0, le=100)]] = None
+    email_digest: Optional[bool] = None
     recurring_answers: Optional[BoundedAnswers] = None
 
 
@@ -281,6 +284,7 @@ class ProfileOut(BaseModel):
     scan_locations: str
     target_roles: str
     min_match_score: int
+    email_digest: bool
     recurring_answers: Dict[str, str]
     cv_filename: str
     cv_uploaded_at: Optional[datetime]
@@ -314,7 +318,7 @@ def init_db(bind=None):
 _ADDED_COLUMNS = {
     "tasks": {"job_id": "VARCHAR", "progress": "VARCHAR"},
     "answers": {"choices": "VARCHAR", "kind": "VARCHAR"},
-    "profile": {"scan_locations": "VARCHAR NOT NULL DEFAULT ''"},
+    "profile": {"scan_locations": "VARCHAR NOT NULL DEFAULT ''", "email_digest": "BOOLEAN NOT NULL DEFAULT FALSE"},
 }
 _OWNED_TABLES = ("jobs", "tasks", "learned_answers", "profile")
 

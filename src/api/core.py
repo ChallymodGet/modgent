@@ -11,7 +11,7 @@ from sqlmodel import Session, select
 
 from src.Agent.form_filler import find_learned_answer, load_learned_map
 from src.api.auth import current_user
-from src.api import limits
+from src.api import digest, limits
 from src.api.config import settings
 from src.api.models import (
     JOB_STATUSES,
@@ -58,6 +58,7 @@ async def app_config():
         "automation": settings.automation_enabled,
         "auth": {"publishable_key": settings.auth_publishable_key} if settings.app_mode == "hosted" else None,
         "privacy_contact": settings.privacy_contact,
+        "email_digest": digest.available(),
     }
 
 

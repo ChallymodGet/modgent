@@ -53,6 +53,7 @@ export interface Profile {
   scan_locations: string;
   target_roles: string;
   min_match_score: number | string;
+  email_digest: boolean;
   recurring_answers: Record<string, string>;
   cv_filename: string;
   cv_uploaded_at?: string | null;
@@ -105,6 +106,8 @@ export interface AppConfig {
   /** Whether this server can drive a browser (local only). */
   automation: boolean;
   auth: { publishable_key: string } | null;
+  /** Whether this site can email new matches after the daily scan. */
+  email_digest?: boolean;
 }
 
 /** A company careers board the user follows (POST /companies). */

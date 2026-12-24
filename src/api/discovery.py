@@ -24,10 +24,11 @@ from src.Agent.places import location_fits, split_places
 from src.Agent.job_scorer import score_job
 from src.Agent.parse_cv import build_skills_from_cv
 from src.Agent.pipeline import filter_jobs_by_score
-from src.api import limits
+from src.api import digest, limits
 from src.api.auth import current_user
 from src.api.config import settings
 from src.api.models import (
+    Job,
     Profile,
     SourceCache,
     Task,
@@ -115,19 +116,25 @@ def fetch_source_jobs(session: Session, profile: Profile) -> Tuple[List[dict], D
     return kept, status, len(jobs) - len(kept)
 
 
-def score_and_save(jobs: List[dict], roles: List[str], skills: List[str], minimum: int, user_id: str) -> Tuple[int, int]:
-    """Scores jobs and saves those at or above `minimum`. Returns (qualifying, newly saved)."""
+def score_and_save(jobs: List[dict], roles: List[str], skills: List[str], minimum: int, user_id: str) -> Tuple[int, List[Job]]:
+    """Scores jobs and saves those at or above `minimum`. Returns (how many qualified, the newly saved jobs)."""
     scored = [{**job, "score": score_job(job, roles, skills)} for job in jobs]
     qualifying = filter_jobs_by_score(scored, minimum)
-    saved = sum(1 for job in qualifying if save_job(job, job["score"], user_id))
+    saved = [row for row in (save_job(job, job["score"], user_id) for job in qualifying) if row]
     return len(qualifying), saved
 
 
 def scan_for_user(session: Session, user_id: str) -> Task:
     """Runs a full scan now and records it as a discovery task. Failures are recorded, not raised."""
+    return run_scan(session, user_id)[0]
+
+
+def run_scan(session: Session, user_id: str) -> Tuple[Task, List[Job]]:
+    """scan_for_user, also returning the jobs the scan newly saved."""
     task = Task(task_id=str(uuid.uuid4()), user_id=user_id, task_type="discovery", status="running")
     session.add(task)
     session.commit()
+    saved: List[Job] = []
     try:
         profile = get_or_create_profile(session, user_id)
         check_ready(profile)
@@ -141,7 +148,7 @@ def scan_for_user(session: Session, user_id: str) -> Task:
             f"Read {len(status)} source(s) and found {len(jobs)} job(s)"
             + (f" in your locations ({elsewhere} elsewhere skipped)" if elsewhere else "")
             + f". {qualifying} met your "
-            f"{profile.min_match_score}% match threshold; {saved} are new."
+            f"{profile.min_match_score}% match threshold; {len(saved)} are new."
             + (f" Could not read: {', '.join(failed)}." if failed else "")
         )
         task.progress = json.dumps({"phase": "done", "found": len(jobs), "sources": status})
@@ -153,7 +160,7 @@ def scan_for_user(session: Session, user_id: str) -> Task:
     session.add(task)
     session.commit()
     session.refresh(task)
-    return task
+    return task, saved
 
 
 # A function run may last 300 s. Stop starting scans well before that; a scan
@@ -164,7 +171,8 @@ SCHEDULED_SCAN_SECONDS = 240
 def scan_all_users(time_budget: float = SCHEDULED_SCAN_SECONDS, clock=time.monotonic) -> Dict[str, str]:
     """
     The scheduled scan: every user who has uploaded a CV and set target roles,
-    longest-unscanned first, until the time budget runs out.
+    longest-unscanned first, until the time budget runs out. Users who asked
+    for it are emailed the jobs their scan newly saved.
     """
     started = clock()
     results = {}
@@ -182,7 +190,12 @@ def scan_all_users(time_budget: float = SCHEDULED_SCAN_SECONDS, clock=time.monot
                 for waiting in profiles[index:]:
                     results[waiting.user_id] = "skipped: out of time, first in line next run"
                 break
-            task = scan_for_user(session, profile.user_id)
+            task, saved = run_scan(session, profile.user_id)
+            if saved and digest.wants_digest(profile):
+                # Told on the task too, so the Ledger says whether the email went.
+                task.result += f" {digest.describe(saved, digest.send(profile.email, saved))}"
+                session.add(task)
+                session.commit()
             results[profile.user_id] = f"{task.status}: {task.result}"
     return results
 

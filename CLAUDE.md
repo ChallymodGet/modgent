@@ -53,6 +53,7 @@ src/api/
   automation.py # Discovery/apply/continue/answers + background tasks (local only)
   discovery.py  # Watched companies + job-board API scans (both modes, user-scoped)
   scheduled.py  # Daily scan for every ready user (Vercel Schedules)
+  digest.py     # Daily email of new matches after the scheduled scan (Resend, opt-in per user)
   extension.py  # Browser-extension keys (mgx_, hashed) + fill-data/cv/learned-answers
   drafts.py     # On-demand AI drafts: Ollama locally; AI Gateway hosted, capped (monthly $ + per-user daily)
   account.py    # Export / delete all of a user's data

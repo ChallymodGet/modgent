@@ -85,6 +85,18 @@ Every draft is recorded in `ai_usage` before the model is called, priced at the 
 
 **To turn drafting on:** `vercel env add AI_MONTHLY_BUDGET_USD production --value 5`, then redeploy. As a second, hard stop that doesn't depend on this code, set the same limit on the gateway itself: `vercel ai-gateway budgets set --help` shows the flags. Spend per user shows in AI Gateway Logs.
 
+## Daily email of new matches
+
+After the daily scan, each user who ticked **Email me new matches** (Profile → Search) gets the jobs that scan newly saved, best match first, at their profile email. Scans a user starts themselves don't send email, because they already see the results on the page. The scan's Ledger entry says whether the email went. The code is in `src/api/digest.py`.
+
+It's off until `RESEND_API_KEY` is set:
+
+1. Make a free account at [resend.com](https://resend.com) (100 emails a day) and create an API key with sending access only.
+2. Run `vercel env add RESEND_API_KEY production`, then redeploy.
+3. Without a domain, the default sender `ModGent <onboarding@resend.dev>` delivers **only to the email your Resend account uses**, so put that address in your Profile. To email anyone else, verify a domain in Resend and set `DIGEST_FROM`, for example `ModGent <jobs@your-domain>`.
+
+The email links back to the site at `SITE_URL`. Vercel fills in the production domain itself, so you rarely need to set it.
+
 ## Launch safeguards
 
 - **Your data** (Profile tab): *Download my data* (`GET /account/export`) returns everything stored for the user as JSON. *Delete my data* (`DELETE /account`, the user must type DELETE) removes every row they own and their CV file. AI spending rows stay, without their id, so the monthly budget stays accurate. The sign-in account itself remains with Clerk. A local install has no delete: its data is `jobs.db` and `data/cv/`.

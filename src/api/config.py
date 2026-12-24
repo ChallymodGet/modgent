@@ -104,6 +104,14 @@ class Settings(BaseSettings):
     jooble_api_key: str = ""
     reed_api_key: str = ""
 
+    # --- Daily email of new matches ---
+    # Off until the key is set. The sender must be on a domain verified in
+    # Resend; Resend's test sender only delivers to the Resend account's own address.
+    resend_api_key: str = ""
+    digest_from: str = "ModGent <onboarding@resend.dev>"
+    # The link at the bottom of the email. Vercel sets the production domain for us.
+    site_url: str = Field(default="", validation_alias=AliasChoices("SITE_URL", "VERCEL_PROJECT_PRODUCTION_URL"))
+
     # --- Privacy notice ---
     # The address shown on /privacy.html for questions about personal data. Empty hides the line.
     privacy_contact: str = ""

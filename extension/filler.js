@@ -38,12 +38,15 @@
     const parts = collapse(contact.name).split(' ').filter(Boolean);
     if (text.includes('first name') || text.includes('firstname')) return parts[0] || null;
     if (text.includes('last name') || text.includes('lastname')) return parts.length > 1 ? parts[parts.length - 1] : null;
-    if (text.includes('full name') || text.trim() === 'name') return contact.name || null;
+    if (text.includes('full name') || text.includes('legal name') || text.trim() === 'name') return contact.name || null;
     if (hasWord(text, 'country')) return contact.country || null;
     // Whole words: "relocation" contains "location", "statement" contains "state".
-    if (hasWord(text, 'location', 'city', 'state', 'province', 'region')) return contact.location || null;
+    if (hasWord(text, 'location', 'located', 'city', 'state', 'province', 'region')) return contact.location || null;
     return null;
   }
+
+  // "How did you hear about us?", "Please tell us how you heard about this opportunity."
+  const HOW_HEARD = ['how did you hear', 'how did you find', 'how you heard', 'hear about', 'heard about', 'find out about'];
 
   const YEARS_OF_EXPERIENCE = /\byears?\b.*\bexp|\bexp\w*\b.*\byears?\b|\bhow many years\b/;
 
@@ -54,7 +57,7 @@
     const pick = (key) => recurring[key] || null;
     if (WORK_AUTHORIZATION.some((phrase) => fieldText.includes(phrase))) return pick('work_authorization');
     if (fieldText.includes('sponsorship') || fieldText.includes('sponsor')) return pick('sponsorship_required');
-    if (fieldText.includes('how did you hear') || fieldText.includes('how did you find')) return pick('how_heard');
+    if (HOW_HEARD.some((phrase) => fieldText.includes(phrase))) return pick('how_heard');
     if (fieldText.includes('non-compete') || fieldText.includes('noncompete')) return pick('non_compete');
     if (fieldText.includes('relocate') || fieldText.includes('relocation')) return pick('willing_to_relocate');
     if (YEARS_OF_EXPERIENCE.test(fieldText)) return pick('years_experience');
@@ -75,12 +78,18 @@
     return null;
   }
 
-  /** Contact details, then the saved logistics answers, then anything the user taught the agent. */
+  /**
+   * The saved logistics answers, then contact details, then anything the user
+   * taught the agent. Saved answers go first: their phrases are specific, and
+   * "authorized to work in the country..." is not asking for the country.
+   */
   function desiredValue(fieldText, data) {
     if (isProtected(fieldText)) return null;
+    const recurring = matchRecurring(fieldText, data.recurring_answers);
+    if (recurring) return recurring;
     const value = matchFieldToValue(fieldText, data.contact || {});
     if (value && value !== UPLOAD_CV) return value;
-    return matchRecurring(fieldText, data.recurring_answers) || findLearned(fieldText, data.learned);
+    return findLearned(fieldText, data.learned);
   }
 
   /** Joins the clues about a field, dropping repeats and clues already inside a longer one. */
@@ -94,6 +103,10 @@
   }
 
   // --- Reading the page ---
+
+  // The mark sites put on a required field's name: "*", or "✱" on Lever; after it, or before it on Workable.
+  const REQUIRED_MARK = /^\s*[*\u2731]\s*|\s*[*\u2731]\s*$/;
+  const withoutMark = (text) => text.replace(new RegExp(REQUIRED_MARK.source, 'g'), '');
 
   const textOf = (node) => collapse(node ? (node.innerText !== undefined ? node.innerText : node.textContent) : '');
 
@@ -115,6 +128,31 @@
     return ids.map((id) => textOf(el.ownerDocument.getElementById(id))).filter(Boolean).join(' ');
   }
 
+  const hasControls = (node) => !!node.querySelector('input, select, textarea, [role="combobox"]');
+
+  /**
+   * The question written above a field that has no label of its own, as on
+   * Lever: the nearest earlier sibling, a few levels up, that holds text and
+   * no other fields.
+   */
+  function questionAbove(el) {
+    for (let node = el.parentElement, depth = 0; node && depth < 6; node = node.parentElement, depth += 1) {
+      const before = node.previousElementSibling;
+      if (!before) continue;
+      if (hasControls(before)) return '';
+      const text = textOf(before);
+      if (text && text.length <= 300) return text;
+    }
+    return '';
+  }
+
+  /** A label's text; when it wraps a whole widget (an upload with its status), only the part before the field. */
+  function labelText(label, el) {
+    if (!label) return '';
+    const first = label.contains(el) && [...label.children].find((child) => !child.contains(el) && textOf(child));
+    return first && label.firstElementChild === first ? textOf(first) : textOf(label);
+  }
+
   /** What a field asks for, from the same clues the local agent reads. */
   function fieldIdentifier(el) {
     const clues = [];
@@ -126,6 +164,7 @@
     if (label) clues.push(textOf(label));
     const labelled = labelledBy(el);
     if (labelled) clues.push(labelled);
+    if (!label && !labelled && !el.getAttribute('aria-label')) clues.push(questionAbove(el));
     if (el.previousElementSibling) clues.push(textOf(el.previousElementSibling));
     const parentText = textOf(el.parentElement);
     if (parentText && parentText.length <= 240) clues.push(parentText);
@@ -140,17 +179,19 @@
   function displayName(el) {
     const label = labelFor(el) || el.closest('label');
     const candidates = [
-      textOf(label),
+      labelText(label, el),
       labelledBy(el),
       collapse(el.getAttribute('aria-label') || ''),
+      questionAbove(el),
       collapse(el.getAttribute('placeholder') || ''),
     ];
     let name = candidates.find(Boolean) || fieldIdentifier(el);
     // An upload's own label is often just its button ("Attach"); the field's name is in a heading above.
+    const BUTTON_WORDS = /\s*\b(choose|select|browse|upload|attach)\b.*$/i;
     if (el.type === 'file' && /^(attach|upload|browse|choose)\b/i.test(name)) {
       const group = el.closest('[role="group"]');
-      const groupName = group && labelledBy(group);
-      if (groupName) return groupName.replace(/\s*\*\s*$/, '');
+      const named = [labelledBy(el), group && labelledBy(group)].map((text) => (text || '').replace(BUTTON_WORDS, '')).find(Boolean);
+      if (named) return withoutMark(named);
       for (let node = el.parentElement, depth = 0; node && depth < 6; node = node.parentElement, depth += 1) {
         const heading = textOf(node.previousElementSibling);
         if (heading && heading.length <= 120) {
@@ -159,7 +200,9 @@
         }
       }
     }
-    return name.replace(/\s*\*\s*$/, '');
+    // "Resume Choose file": an upload's name can run on into its button's text.
+    if (el.type === 'file') name = name.replace(BUTTON_WORDS, '') || name;
+    return withoutMark(name);
   }
 
   function radioQuestion(radio) {
@@ -171,7 +214,7 @@
       const text = group.getAttribute('aria-label') || labelledBy(group);
       if (text) return collapse(text);
     }
-    return labelledBy(radio) || fieldIdentifier(radio);
+    return labelledBy(radio) || questionAbove(radio.closest('label') || radio) || fieldIdentifier(radio);
   }
 
   function optionLabel(input) {
@@ -188,9 +231,9 @@
   function looksRequired(el) {
     if (el.required || el.getAttribute('aria-required') === 'true') return true;
     const label = labelFor(el) || el.closest('label');
-    if (label && /\*\s*$/.test(textOf(label))) return true;
+    if (label && REQUIRED_MARK.test(textOf(label))) return true;
     const legend = el.closest('fieldset') && el.closest('fieldset').querySelector('legend');
-    return !!legend && /\*\s*$/.test(textOf(legend));
+    return !!legend && REQUIRED_MARK.test(textOf(legend));
   }
 
   const isPlaceholderOption = (option) => !option || !option.value || /^select(\s+an option|\.{3})?$/i.test(collapse(option.text));
@@ -220,11 +263,21 @@
     return true;
   }
 
+  /**
+   * Picks a radio the way a click would, so React-style forms see it. Some
+   * sites (Workable) draw their own radio and hide the real one; if theirs
+   * still isn't selected, it gets the click instead.
+   */
   function checkRadio(radio) {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked').set;
-    setter.call(radio, true);
-    radio.dispatchEvent(new Event('input', { bubbles: true }));
-    radio.dispatchEvent(new Event('change', { bubbles: true }));
+    radio.click();
+    if (!radio.checked) {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked').set;
+      setter.call(radio, true);
+      radio.dispatchEvent(new Event('input', { bubbles: true }));
+      radio.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    const drawn = radio.closest('[role="radio"]');
+    if (drawn && drawn.getAttribute('aria-checked') === 'false') drawn.click();
   }
 
   function attachFile(input, file) {
@@ -392,7 +445,7 @@
     const needsYou = [];
     const widgets = [];
     const note = (list, name) => {
-      let text = collapse(name).replace(/\s*\*\s*$/, '');
+      let text = withoutMark(collapse(name));
       if (text.length > 90) text = `${text.slice(0, 89).trimEnd()}…`;
       if (text && !list.includes(text)) list.push(text);
     };
@@ -417,19 +470,27 @@
       }
     });
 
-    eachSafely(root.querySelectorAll('input[type="file"]'), (el) => {
-      if (el.disabled || (el.files && el.files.length)) return;
-      const question = fieldIdentifier(el);
-      if (matchFieldToValue(question, data.contact || {}) !== UPLOAD_CV) return;
+    // Uploads that ask for a resume. Some sites add an unlabelled "autofill from
+    // resume" box above the form (Ashby); when a labelled resume field exists,
+    // the CV goes only there.
+    const cvUploads = [...root.querySelectorAll('input[type="file"]')].filter(
+      (el) => !el.disabled && matchFieldToValue(fieldIdentifier(el), data.contact || {}) === UPLOAD_CV,
+    );
+    const hasOwnLabel = (el) => !!(labelFor(el) || el.closest('label') || labelledBy(el) || el.getAttribute('aria-label'));
+    const labelled = cvUploads.filter(hasOwnLabel);
+    eachSafely(labelled.length ? labelled : cvUploads, (el) => {
+      if (el.files && el.files.length) return;
       const existing = attachedFileName(el);
+      // Named before attaching: some sites relabel the upload once it has a file ("Replace file").
+      const name = displayName(el);
       if (existing) {
-        note(filled, `${displayName(el)} (kept ${existing})`);
+        note(filled, `${name} (kept ${existing})`);
       } else if (file) {
         attachFile(el, file);
         mark(el.closest('label, div') || el, 'filled', file.name);
-        note(filled, `${displayName(el)} (CV attached)`);
+        note(filled, `${name} (CV attached)`);
       } else {
-        note(needsYou, `${displayName(el)} (no CV uploaded in ModGent)`);
+        note(needsYou, `${name} (no CV uploaded in ModGent)`);
       }
     });
 

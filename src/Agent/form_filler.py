@@ -129,14 +129,14 @@ def match_field_to_value(field_text: str, contact: Dict) -> Optional[str]:
         name_parts = contact.get("name", "").split()
         return name_parts[-1] if len(name_parts) > 1 else None
 
-    if "full name" in field_text or (field_text.strip() == "name"):
+    if "full name" in field_text or "legal name" in field_text or (field_text.strip() == "name"):
         return contact.get("name")
 
     if _has_word(field_text, "country"):
         return contact.get("country")
 
     # Whole words: "relocation" contains "location", "statement" contains "state".
-    if _has_word(field_text, "location", "city", "state", "province", "region"):
+    if _has_word(field_text, "location", "located", "city", "state", "province", "region"):
         return contact.get("location")
 
     return None
@@ -265,18 +265,25 @@ def remember_answer(session: Session, question: str, answer: str, user_id: str =
 
 
 def desired_field_value(field_text: str, contact: Dict, recurring_answers: Optional[Dict], learned: Dict[str, str]) -> Optional[str]:
-    """Contact details, then the saved logistics answers, then anything the user taught the agent."""
+    """
+    The saved logistics answers, then contact details, then anything the user
+    taught the agent. Saved answers go first: their phrases are specific, and
+    "authorized to work in the country..." is not asking for the country.
+    """
     if is_protected_field(field_text):
         return None
-    value = match_field_to_value(field_text, contact)
-    if value and value != "__UPLOAD_CV__":
-        return value
     if recurring_answers:
         recurring = match_recurring_question(field_text, recurring_answers)
         if recurring:
             return recurring
+    value = match_field_to_value(field_text, contact)
+    if value and value != "__UPLOAD_CV__":
+        return value
     return find_learned_answer(field_text, learned)
 
+
+# "How did you hear about us?", "Please tell us how you heard about this opportunity."
+_HOW_HEARD = ("how did you hear", "how did you find", "how you heard", "hear about", "heard about", "find out about")
 
 _YEARS_OF_EXPERIENCE = re.compile(r"\byears?\b.*\bexp|\bexp\w*\b.*\byears?\b|\bhow many years\b")
 
@@ -297,7 +304,7 @@ def match_recurring_question(field_text: str, recurring_answers: Dict) -> Option
     if "sponsorship" in field_text or "sponsor" in field_text:
         return recurring_answers.get("sponsorship_required")
 
-    if "how did you hear" in field_text or "how did you find" in field_text:
+    if any(phrase in field_text for phrase in _HOW_HEARD):
         return recurring_answers.get("how_heard")
 
     if "non-compete" in field_text or "noncompete" in field_text:
@@ -774,8 +781,7 @@ async def fill_known_fields(page, contact, recurring_answers=None, session: Opti
                     except Exception as e:
                         skipped.append(f"CV upload failed: {e}")
                     continue
-                if not value:
-                    value = desired_field_value(field_text, contact, recurring_answers, learned)
+                value = desired_field_value(field_text, contact, recurring_answers, learned)
                 if value:
                     await input_element.fill(value)
                     filled.append(f"{field_text.strip()[:40]} -> {value}")

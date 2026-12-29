@@ -14,7 +14,7 @@ def web(monkeypatch):
     answers = {}
     calls = []
 
-    def fake_json(url, *, method="GET", body=None, auth=None):
+    def fake_json(url, *, method="GET", body=None, auth=None, keyed=False):
         calls.append((method, url, body))
         if url not in answers:
             raise js.SourceError("No job board was found at that address.")
@@ -320,3 +320,13 @@ def test_a_refused_key_is_reported(monkeypatch):
     monkeypatch.setattr(js.requests, "request", lambda *a, **k: Refused())
     with pytest.raises(js.SourceError, match="refused the API key"):
         js.get_json("https://www.reed.co.uk/api/1.0/search", auth=("k", ""))
+
+
+def test_a_key_refused_in_the_address_is_reported_without_the_key(monkeypatch):
+    class Refused:
+        status_code, ok = 401, False
+
+    monkeypatch.setattr(js.requests, "request", lambda *a, **k: Refused())
+    with pytest.raises(js.SourceError, match="api.adzuna.com refused the API key") as error:
+        js.fetch_feed("adzuna", js.Search(ROLES, ["Canada"], KEYS))
+    assert "secret" not in str(error.value)

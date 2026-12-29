@@ -98,7 +98,7 @@ def test_scan_scores_saves_and_records_a_task(client, session, ready_profile, bo
 
     assert task["status"] == "completed" and task["task_type"] == "discovery"
     assert "found 2 job(s)" in task["result"] and "1 met your 40% match threshold; 1 are new" in task["result"]
-    assert "Could not read: Remotive" in task["result"]
+    assert "Could not read: Remotive (Could not reach remotive.com)." in task["result"]
     assert seen["companies"] == [("greenhouse", "acme")] and seen["roles"] == ["Product Designer"]
     assert isinstance(seen["cache"], discovery.DbCache)
 

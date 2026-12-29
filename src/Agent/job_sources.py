@@ -53,7 +53,9 @@ class Cache(Protocol):
 # --- HTTP and text helpers ---
 
 
-def _request(url: str, *, method: str = "GET", body=None, accept_json: bool = True, auth=None) -> requests.Response:
+def _request(url: str, *, method: str = "GET", body=None, accept_json: bool = True, auth=None,
+             keyed: bool = False) -> requests.Response:
+    """keyed: the request carries an API key (in auth, the address or the body), so a refusal means a bad key."""
     host = urlparse(url).netloc
     headers = HEADERS if accept_json else {**HEADERS, "Accept": "text/html,application/xml"}
 
@@ -67,7 +69,7 @@ def _request(url: str, *, method: str = "GET", body=None, accept_json: bool = Tr
             response = send()
     except requests.RequestException as exc:
         raise SourceError(f"Could not reach {host}.") from exc
-    if response.status_code in (401, 403) and auth is not None:
+    if response.status_code in (401, 403) and (keyed or auth is not None):
         raise SourceError(f"{host} refused the API key. Check it in the server settings.")
     if response.status_code == 404:
         raise SourceError("No job board was found at that address.")
@@ -78,8 +80,8 @@ def _request(url: str, *, method: str = "GET", body=None, accept_json: bool = Tr
     return response
 
 
-def get_json(url: str, *, method: str = "GET", body=None, auth=None):
-    response = _request(url, method=method, body=body, auth=auth)
+def get_json(url: str, *, method: str = "GET", body=None, auth=None, keyed: bool = False):
+    response = _request(url, method=method, body=body, auth=auth, keyed=keyed)
     try:
         return response.json()
     except ValueError as exc:
@@ -697,7 +699,7 @@ def fetch_feed(feed_key: str, search: Search, cache: Optional[Cache] = None) -> 
             hit = cache.get(key, FEED_CACHE_SECONDS)
             if hit is not None:
                 return json.loads(hit)
-        data = get_json(url, method=method, body=body, auth=auth)
+        data = get_json(url, method=method, body=body, auth=auth, keyed=bool(FEEDS[feed_key].keys))
         if cache is not None:
             cache.put(key, json.dumps(data))
         return data

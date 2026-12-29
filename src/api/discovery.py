@@ -142,14 +142,14 @@ def run_scan(session: Session, user_id: str) -> Tuple[Task, List[Job]]:
         skills = cv_skills(profile)
         jobs, status, elsewhere = fetch_source_jobs(session, profile)
         qualifying, saved = score_and_save(jobs, roles, skills, profile.min_match_score, user_id)
-        failed = [name for name, state in status.items() if not state.endswith(" jobs")]
+        failed = [f"{name} ({state.rstrip('.')})" for name, state in status.items() if not state.endswith(" jobs")]
         task.status = "completed"
         task.result = (
             f"Read {len(status)} source(s) and found {len(jobs)} job(s)"
             + (f" in your locations ({elsewhere} elsewhere skipped)" if elsewhere else "")
             + f". {qualifying} met your "
             f"{profile.min_match_score}% match threshold; {len(saved)} are new."
-            + (f" Could not read: {', '.join(failed)}." if failed else "")
+            + (f" Could not read: {'; '.join(failed)}." if failed else "")
         )
         task.progress = json.dumps({"phase": "done", "found": len(jobs), "sources": status})
     except ValueError as exc:

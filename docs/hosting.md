@@ -97,6 +97,8 @@ It's off until `RESEND_API_KEY` is set:
 
 The email links back to the site at `SITE_URL`. Vercel fills in the production domain itself, so you rarely need to set it.
 
+Its banner, step icons and footer mark are PNGs in `frontend/public/email/` (mail apps don't show SVG), loaded from `SITE_URL`. To change them, edit and run `python scripts/make_email_images.py`.
+
 ## Launch safeguards
 
 - **Your data** (Profile tab): *Download my data* (`GET /account/export`) returns everything stored for the user as JSON. *Delete my data* (`DELETE /account`, the user must type DELETE) removes every row they own and their CV file. AI spending rows stay, without their id, so the monthly budget stays accurate. The sign-in account itself remains with Clerk. A local install has no delete: its data is `jobs.db` and `data/cv/`.

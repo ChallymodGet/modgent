@@ -69,7 +69,7 @@ def test_compose_cuts_long_lists(monkeypatch):
     monkeypatch.setattr(digest, "MAX_LISTED", 2)
     subject, html, text = digest.compose([job(n, 40 + n) for n in range(5)])
     assert subject.startswith("5 new job matches")
-    assert html.count("<li") == 2 and "…and 3 more." in text
+    assert html.count("View job") == 2 and "…and 3 more." in text
     assert "Open ModGent" not in text  # no site link known
 
 

@@ -133,3 +133,104 @@ export interface JobSources {
   boards: SourceInfo[];
   feeds: SourceInfo[];
 }
+
+// --- Admin panel (GET /admin/*, admins only) ---
+
+export interface AdminTotals {
+  accounts: number;
+  accounts_source: 'clerk' | 'profiles';
+  new_accounts: number;
+  profiles: number;
+  ready: number;
+  active_7d: number;
+  active_30d: number;
+  extension_connected: number;
+  extension_active_7d: number;
+  fills: number;
+  scans: number;
+  scans_failed: number;
+  jobs_found: number;
+  jobs_applied: number;
+  digest_optins: number;
+  emails_sent: number;
+  emails_failed: number;
+  learned_answers: number;
+  watched_companies: number;
+  ai_drafts: number;
+  ai_spend_month_usd: number;
+  ai_budget_usd: number;
+}
+
+export interface AdminDay {
+  date: string;
+  signups: number;
+  active: number;
+  scans: number;
+  scans_failed: number;
+  fills: number;
+  jobs: number;
+}
+
+export interface AdminCount {
+  label: string;
+  count: number;
+}
+
+export interface AdminSite {
+  site: string;
+  fills: number;
+  users: number;
+  complete_pct: number;
+}
+
+export interface AdminSource {
+  name: string;
+  runs: number;
+  ok: number;
+  jobs: number;
+  success_pct: number;
+  last_ok: string | null;
+  last_error: string;
+  last_error_at: string | null;
+}
+
+export interface AdminStats {
+  days: number;
+  generated_at: string;
+  problem: string;
+  totals: AdminTotals;
+  daily: AdminDay[];
+  funnel: AdminCount[];
+  job_statuses: AdminCount[];
+  sites: AdminSite[];
+  sources: AdminSource[];
+}
+
+export interface AdminUser {
+  user_id: string;
+  email: string;
+  name: string;
+  signed_up: string | null;
+  last_active: string | null;
+  has_profile: boolean;
+  has_cv: boolean;
+  has_roles: boolean;
+  jobs: number;
+  applied: number;
+  scans: number;
+  last_scan: string | null;
+  extension: boolean;
+  extension_last_used: string | null;
+  fills: number;
+  email_digest: boolean;
+}
+
+export type HealthState = 'ok' | 'warn' | 'fail' | 'off';
+
+export interface AdminHealth {
+  checked_at: string;
+  mode: string;
+  version: string;
+  region: string;
+  checks: Array<{ name: string; state: HealthState; detail: string }>;
+}

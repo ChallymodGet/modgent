@@ -39,6 +39,7 @@
     { "source": "/extension/(.*)", "destination": { "service": "api" } },
     { "source": "/drafts/(.*)", "destination": { "service": "api" } },
     { "source": "/account(.*)", "destination": { "service": "api" } },
+    { "source": "/admin/(.*)", "destination": { "service": "api" } },
     { "source": "/(.*)", "destination": { "service": "frontend" } }
   ]
 }

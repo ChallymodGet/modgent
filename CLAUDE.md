@@ -57,6 +57,8 @@ src/api/
   extension.py  # Browser-extension keys (mgx_, hashed) + fill-data/cv/learned-answers
   drafts.py     # On-demand AI drafts: Ollama locally; AI Gateway hosted, capped (monthly $ + per-user daily)
   account.py    # Export / delete all of a user's data
+  admin.py      # Admin panel API (/admin/*): site-wide stats, accounts (Clerk), system health; ADMIN_USER_IDS only
+  events.py     # Usage/health counters for the admin panel (visits, fills, source results); never what users typed
   limits.py     # Per-user rate limits (hosted only), DB-backed: limits.check(session, user, limits.SCAN)
   auth.py       # current_user: "local", or a verified JWT's sub in hosted mode
   storage.py    # CV storage: local folder or private Vercel Blob
@@ -77,10 +79,11 @@ src/Agent/
 
 frontend/src/
   pages/MainLayout.tsx    # Shell: wires hooks to views, notice bar, task reactions
-  views/                  # One per tab: Dashboard, Jobs, Profile, Ledger
+  views/                  # One per tab: Dashboard, Jobs, Profile, Ledger, Admin (admins only)
   components/ui/          # Primitives: Button/IconButton, Input/Select, Surface (Card, SectionHeader, EmptyState…), ActionMenu, DiffReviewModal
   components/jobs/        # JobTable, JobCard
   components/layout/      # Sidebar, BottomNav, TABS config
+  components/admin/       # StatTile, Panel, DailyBars, HBars (hand-built charts, no chart library)
   hooks/                  # useAgent (jobs, profile, automation, review), useDateSelection, useTheme
   utils/                  # api, jobs (status actions/grouping), tasks, review, dates
   types.ts                # API shapes shared by every component

@@ -84,8 +84,9 @@ You need a ModGent account to use it. The extension holds no data of its own, ap
 **Data usage.** Tick these:
 - **Personally identifiable information:** name, email, phone number and location, read from the user's ModGent profile and typed into the form.
 - **Website content:** with "Save my answers", the questions on the application form that the user answered themselves, and their answers, are sent to their ModGent account.
+- **Web history:** after "Fill this page", the host name of that page (such as jobs.lever.co) and how many fields were filled are sent to the user's ModGent account as a usage count. Not the full address, and no other pages.
 
-Leave the rest unticked. There's no health, financial, authentication or location-tracking data, no personal messages, and no web history or user activity.
+Leave the rest unticked. There's no health, financial, authentication or location-tracking data, and no personal messages.
 
 Then tick all three certifications:
 - I do not sell or transfer user data to third parties, outside of the approved use cases.

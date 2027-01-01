@@ -11,7 +11,7 @@ from sqlmodel import Session, select
 
 from src.Agent.form_filler import find_learned_answer, load_learned_map
 from src.api.auth import current_user
-from src.api import digest, limits
+from src.api import digest, events, limits
 from src.api.config import settings
 from src.api.models import (
     JOB_STATUSES,
@@ -97,7 +97,10 @@ async def update_job_status_api(job_id: str, status: str, session: Session = Dep
 
 @router.get("/profile", response_model=ProfileOut)
 async def get_profile(session: Session = Depends(get_session), user: str = Depends(current_user)):
-    return profile_to_out(get_or_create_profile(session, user))
+    # The app loads the profile when it opens, so this counts daily visits.
+    out = profile_to_out(get_or_create_profile(session, user))
+    events.record_visit(session, user)
+    return out
 
 
 @router.put("/profile", response_model=ProfileOut)

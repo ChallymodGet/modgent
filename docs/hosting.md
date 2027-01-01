@@ -99,6 +99,32 @@ The email links back to the site at `SITE_URL`. Vercel fills in the production d
 
 Its banner, step icons and footer mark are PNGs in `frontend/public/email/` (mail apps don't show SVG), loaded from `SITE_URL`. To change them, edit and run `python scripts/make_email_images.py`.
 
+## Admin panel
+
+An **Admin** tab shows site-wide numbers to the people listed in `ADMIN_USER_IDS`. Nobody else sees the tab, and `/admin/*` answers them with a 404. In local mode the single user always sees it.
+
+1. Find your Clerk user ID: Clerk dashboard → Users → your account (it starts with `user_`).
+2. Run `vercel env add ADMIN_USER_IDS production` and paste it. For more than one admin, separate the IDs with commas.
+3. Check that `CLERK_SECRET_KEY` is set for Production. The Clerk integration adds it. The panel uses it to count sign-ups and to show each account's email. Without it, accounts are counted from profiles, which misses people who signed up and never opened the app.
+4. Redeploy.
+
+What it shows:
+- Headline numbers: accounts, active people, extension use, scans, jobs applied, daily email and AI spend.
+- Daily charts: sign-ups, active people, scans, extension fills and new jobs.
+- A funnel from signing up to marking a job applied, and jobs by status.
+- Each job source's success rate and last error.
+- The sites the extension fills most.
+- A system health checklist, and a table of every account.
+
+It counts; it never shows anyone's CV, answers, or what the extension typed. The counts come from the `events` table (`src/api/events.py`):
+- one visit per person per day
+- extension connections, fills (host name and field count only) and saved answers
+- each source's result in each scan
+- each daily email
+- each daily run
+
+Events older than 180 days are deleted by the daily run. *Delete my data* removes a user's events too.
+
 ## Launch safeguards
 
 - **Your data** (Profile tab): *Download my data* (`GET /account/export`) returns everything stored for the user as JSON. *Delete my data* (`DELETE /account`, the user must type DELETE) removes every row they own and their CV file. AI spending rows stay, without their id, so the monthly budget stays accurate. The sign-in account itself remains with Clerk. A local install has no delete: its data is `jobs.db` and `data/cv/`.
@@ -111,6 +137,7 @@ Its banner, step icons and footer mark are PNGs in `frontend/public/email/` (mai
   | CV uploads | 20 per hour |
   | Extension connections | 20 per hour |
   | Data exports | 10 per hour |
+  | Extension fill reports | 300 per hour |
 
   Going over returns a 429 that says when to retry.
 - **CVs** are capped at 4 MB, under Vercel's 4.5 MB request limit. Profile fields have length limits.

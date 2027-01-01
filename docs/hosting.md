@@ -117,7 +117,7 @@ What it shows:
 - A system health checklist, and a table of every account.
 
 It counts; it never shows anyone's CV, answers, or what the extension typed. The counts come from the `events` table (`src/api/events.py`):
-- one visit per person per day
+- one visit per person per day, when the app loads the job list
 - extension connections, fills (host name and field count only) and saved answers
 - each source's result in each scan
 - each daily email

@@ -150,8 +150,10 @@ def test_extension_reports_a_fill_by_host_only(client, session):
     assert client.post("/extension/activity", json={"site": "https://x.com/apply?id=1", "filled": 1, "needs_you": 0}).status_code == 422
 
 
-def test_profile_load_counts_one_visit_a_day(client, session):
-    client.get("/profile")
+def test_opening_the_app_counts_one_visit_a_day(client, session):
+    # The app loads the job list on every open; the profile only in The Lab.
+    assert client.get("/jobs").status_code == 200
+    client.get("/jobs")
     client.get("/profile")
     assert len(session.exec(select(Event).where(Event.kind == events.VISIT)).all()) == 1
 

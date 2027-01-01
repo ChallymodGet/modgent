@@ -67,6 +67,9 @@ async def app_config():
 
 @router.get("/jobs", response_model=List[Job])
 async def list_jobs(status: Optional[str] = None, session: Session = Depends(get_session), user: str = Depends(current_user)):
+    # The app loads the job list every time it opens, so this counts daily visits.
+    # Recorded first: its commit would expire the rows returned below.
+    events.record_visit(session, user)
     return query_jobs(session, status, user_id=user)
 
 
@@ -97,10 +100,7 @@ async def update_job_status_api(job_id: str, status: str, session: Session = Dep
 
 @router.get("/profile", response_model=ProfileOut)
 async def get_profile(session: Session = Depends(get_session), user: str = Depends(current_user)):
-    # The app loads the profile when it opens, so this counts daily visits.
-    out = profile_to_out(get_or_create_profile(session, user))
-    events.record_visit(session, user)
-    return out
+    return profile_to_out(get_or_create_profile(session, user))
 
 
 @router.put("/profile", response_model=ProfileOut)

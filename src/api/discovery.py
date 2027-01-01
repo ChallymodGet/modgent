@@ -24,7 +24,7 @@ from src.Agent.places import location_fits, split_places
 from src.Agent.job_scorer import score_job
 from src.Agent.parse_cv import build_skills_from_cv
 from src.Agent.pipeline import filter_jobs_by_score
-from src.api import digest, limits
+from src.api import digest, events, limits
 from src.api.auth import current_user
 from src.api.config import settings
 from src.api.models import (
@@ -142,6 +142,7 @@ def run_scan(session: Session, user_id: str) -> Tuple[Task, List[Job]]:
         skills = cv_skills(profile)
         jobs, status, elsewhere = fetch_source_jobs(session, profile)
         qualifying, saved = score_and_save(jobs, roles, skills, profile.min_match_score, user_id)
+        events.record_sources(session, user_id, status)
         failed = [f"{name} ({state.rstrip('.')})" for name, state in status.items() if not state.endswith(" jobs")]
         task.status = "completed"
         task.result = (
@@ -193,10 +194,20 @@ def scan_all_users(time_budget: float = SCHEDULED_SCAN_SECONDS, clock=time.monot
             task, saved = run_scan(session, profile.user_id)
             if saved and digest.wants_digest(profile):
                 # Told on the task too, so the Ledger says whether the email went.
-                task.result += f" {digest.describe(saved, digest.send(profile.email, saved))}"
+                problem = digest.send(profile.email, saved)
+                task.result += f" {digest.describe(saved, problem)}"
+                events.record(session, profile.user_id, events.DIGEST, ok=problem is None, count=len(saved), note=problem or "")
                 session.add(task)
                 session.commit()
             results[profile.user_id] = f"{task.status}: {task.result}"
+        skipped = sum(1 for outcome in results.values() if outcome.startswith("skipped"))
+        failed = sum(1 for outcome in results.values() if outcome.startswith("failed"))
+        events.record(
+            session, "system", events.DAILY_RUN, ok=failed == 0, count=len(results) - skipped,
+            note=f"{len(results) - skipped} scanned, {failed} failed, {skipped} left for tomorrow",
+        )
+        session.commit()
+        events.prune(session)
     return results
 
 

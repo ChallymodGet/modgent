@@ -181,6 +181,26 @@ class ExtensionToken(SQLModel, table=True):
     last_used_at: Optional[datetime] = None
 
 
+class Event(SQLModel, table=True):
+    """
+    Usage and health counters for the admin panel: a visit, an extension fill,
+    one job source's result in one scan, a daily email, a scheduled run.
+    `detail` is short and never personal: a site's host name, a source's name,
+    or a reason something failed. Nothing a user typed is ever stored here.
+    """
+
+    __tablename__ = "events"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: str = owner_field()
+    kind: str = Field(index=True)
+    detail: str = ""
+    ok: bool = True
+    count: int = 0
+    note: str = ""
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), index=True)
+
+
 class SourceCache(SQLModel, table=True):
     """Recent answers from public job feeds, shared by all users so each feed is called sparingly."""
 
@@ -219,6 +239,8 @@ class Profile(SQLModel, table=True):
     cv_path: str = ""
     cv_filename: str = ""
     cv_uploaded_at: Optional[datetime] = None
+    # When this user first opened the app. Empty on profiles from before it was recorded.
+    created_at: Optional[datetime] = Field(default_factory=lambda: datetime.now(timezone.utc))
 
     def recurring_answers(self) -> Dict[str, str]:
         try:
@@ -318,7 +340,11 @@ def init_db(bind=None):
 _ADDED_COLUMNS = {
     "tasks": {"job_id": "VARCHAR", "progress": "VARCHAR"},
     "answers": {"choices": "VARCHAR", "kind": "VARCHAR"},
-    "profile": {"scan_locations": "VARCHAR NOT NULL DEFAULT ''", "email_digest": "BOOLEAN NOT NULL DEFAULT FALSE"},
+    "profile": {
+        "scan_locations": "VARCHAR NOT NULL DEFAULT ''",
+        "email_digest": "BOOLEAN NOT NULL DEFAULT FALSE",
+        "created_at": "TIMESTAMP",
+    },
 }
 _OWNED_TABLES = ("jobs", "tasks", "learned_answers", "profile")
 

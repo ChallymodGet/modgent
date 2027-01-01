@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { Search } from 'lucide-react';
 import { useJobs, useAutomation, useApplicationReview, useDrafts } from '../hooks/useAgent';
 import { useTheme } from '../hooks/useTheme';
+import { useIsAdmin } from '../hooks/useAdmin';
 import { apiRequest, errorMessage } from '../utils/api';
 import { isFinished, isRunningDiscovery, parseProgress } from '../utils/tasks';
 import type { AppConfig, JobActions } from '../types';
@@ -16,12 +17,14 @@ import { DashboardView } from '../views/DashboardView';
 import { JobsView } from '../views/JobsView';
 import { ProfileView } from '../views/ProfileView';
 import { LedgerView } from '../views/LedgerView';
+import { AdminView } from '../views/AdminView';
 
 /** `account` is the signed-in user's menu in hosted mode; local mode has none. */
 export default function MainLayout({ config, account }: { config: AppConfig; account?: ReactNode }) {
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [notice, setNotice] = useState<string | null>(null);
   const { theme, setTheme } = useTheme();
+  const isAdmin = useIsAdmin();
   const { jobs, isLoading: jobsLoading, refresh } = useJobs();
   const { tasks, activeTaskId, apiScanning, runApiScan, triggerDiscovery, triggerApply, triggerContinue } = useAutomation();
   const review = useApplicationReview();
@@ -92,7 +95,7 @@ export default function MainLayout({ config, account }: { config: AppConfig; acc
 
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-canvas text-ink">
-      <Sidebar active={activeTab} onChange={setActiveTab} working={!!activeTaskId} />
+      <Sidebar active={activeTab} onChange={setActiveTab} working={!!activeTaskId} admin={isAdmin} />
 
       <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* box-content: h-14 is the bar itself; the notch inset is added on top. */}
@@ -157,9 +160,10 @@ export default function MainLayout({ config, account }: { config: AppConfig; acc
           {activeTab === 'jobs' && <JobsView jobs={jobs} isLoading={jobsLoading} actions={jobActions} />}
           {activeTab === 'profile' && <ProfileView hosted={config.mode === 'hosted'} emailDigest={!!config.email_digest} />}
           {activeTab === 'logs' && <LedgerView tasks={taskList} />}
+          {activeTab === 'admin' && isAdmin && <AdminView />}
         </div>
 
-        <BottomNav active={activeTab} onChange={setActiveTab} working={!!activeTaskId} />
+        <BottomNav active={activeTab} onChange={setActiveTab} working={!!activeTaskId} admin={isAdmin} />
       </main>
 
       {draftJob && drafts.status && <DraftDialog job={draftJob} status={drafts.status} onStatus={drafts.setStatus} onClose={drafts.close} />}

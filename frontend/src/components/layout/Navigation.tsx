@@ -1,4 +1,4 @@
-import { LayoutDashboard, Briefcase, User, Terminal } from 'lucide-react';
+import { LayoutDashboard, Briefcase, User, Terminal, ShieldCheck } from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { Dot } from '../ui/Surface';
 
@@ -7,14 +7,21 @@ export const TABS = [
   { id: 'jobs', label: 'The Hunt', short: 'Hunt', title: 'The hunt', Icon: Briefcase },
   { id: 'profile', label: 'The Lab', short: 'Lab', title: 'The lab', Icon: User },
   { id: 'logs', label: 'The Ledger', short: 'Ledger', title: 'The ledger', Icon: Terminal },
+  { id: 'admin', label: 'Admin', short: 'Admin', title: 'Admin', Icon: ShieldCheck },
 ] as const;
 
 export type TabId = (typeof TABS)[number]['id'];
+
+/** The tabs this person sees: Admin only for admins. */
+export function visibleTabs(admin: boolean) {
+  return TABS.filter((tab) => admin || tab.id !== 'admin');
+}
 
 interface NavProps {
   active: TabId;
   onChange: (tab: TabId) => void;
   working: boolean;
+  admin?: boolean;
 }
 
 function Logo() {
@@ -27,7 +34,7 @@ function Logo() {
 }
 
 /** Tablet and desktop. */
-export function Sidebar({ active, onChange, working }: NavProps) {
+export function Sidebar({ active, onChange, working, admin = false }: NavProps) {
   return (
     <aside className="hidden w-[248px] shrink-0 flex-col border-r border-line bg-surface md:flex">
       <div className="px-4 pb-4 pt-5">
@@ -35,7 +42,7 @@ export function Sidebar({ active, onChange, working }: NavProps) {
       </div>
 
       <nav className="flex-1 space-y-0.5 px-3">
-        {TABS.map(({ id, label, Icon }) => (
+        {visibleTabs(admin).map(({ id, label, Icon }) => (
           <button
             key={id}
             type="button"
@@ -64,10 +71,11 @@ export function Sidebar({ active, onChange, working }: NavProps) {
 }
 
 /** Phones only. Sits in the main column's flow (not fixed), so content never hides behind it. */
-export function BottomNav({ active, onChange, working }: NavProps) {
+export function BottomNav({ active, onChange, working, admin = false }: NavProps) {
+  const tabs = visibleTabs(admin);
   return (
-    <nav aria-label="Sections" className="grid grid-cols-4 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:hidden">
-      {TABS.map(({ id, short, Icon }) => (
+    <nav aria-label="Sections" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }} className="grid border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:hidden">
+      {tabs.map(({ id, short, Icon }) => (
         <button
           key={id}
           type="button"

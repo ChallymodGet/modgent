@@ -23,7 +23,7 @@ from sqlmodel import Session, select
 
 from src.Agent.form_filler import load_learned_map, remember_answer
 from src.api.auth import current_user
-from src.api import limits
+from src.api import events, limits
 from src.api.config import settings
 from src.api.models import LOCAL_USER, ExtensionToken, engine, get_or_create_profile, get_session
 from src.api.storage import cv_store
@@ -102,6 +102,7 @@ def create_token(session: Session = Depends(get_session), user: str = Depends(cu
     token = TOKEN_PREFIX + secrets.token_urlsafe(32)
     row = ExtensionToken(user_id=user, token_hash=_hash(token))
     session.add(row)
+    events.record(session, user, events.EXTENSION_CONNECT)
     session.commit()
     session.refresh(row)
     return NewToken(token=token, created_at=row.created_at)
@@ -168,5 +169,26 @@ def download_cv(session: Session = Depends(get_session), user: str = Depends(ext
 def save_learned(body: LearnedIn, session: Session = Depends(get_session), user: str = Depends(extension_user)):
     """Answers the user typed into fields the extension left blank, kept for the next application."""
     saved = sum(1 for item in body.items if remember_answer(session, item.question, item.answer, user))
+    events.record(session, user, events.EXTENSION_HARVEST, count=saved)
     session.commit()
     return {"saved": saved}
+
+
+class FillReport(BaseModel):
+    """What one fill did, counted for the admin panel. No field values."""
+
+    site: str = Field(max_length=253)
+    filled: int = Field(ge=0, le=1000)
+    needs_you: int = Field(ge=0, le=1000)
+
+
+@router.post("/extension/activity", status_code=204)
+def report_fill(body: FillReport, session: Session = Depends(get_session), user: str = Depends(extension_user)):
+    """The extension reports each fill: the site's host name and how many fields it filled and left."""
+    limits.check(session, user, limits.EXTENSION_FILL)
+    host = events.site_host(body.site)
+    if host is None:
+        raise HTTPException(status_code=422, detail="site must be a host name, such as jobs.lever.co.")
+    events.record(session, user, events.EXTENSION_FILL, detail=host, ok=body.needs_you == 0, count=body.filled)
+    session.commit()
+    return Response(status_code=204)

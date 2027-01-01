@@ -87,6 +87,12 @@ const handlers = {
     const frames = await runInTab(tab.id, 'fill', data);
     const filled = frames.flatMap((frame) => frame.filled);
     const needsYou = frames.flatMap((frame) => frame.needsYou);
+    // Counted for the site's usage stats: the host name and two numbers, never what was typed.
+    api('/extension/activity', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ site: new URL(tab.url).hostname, filled: filled.length, needs_you: needsYou.length }),
+    }).catch(() => {});
     return { filled, needsYou, hasCv: data.has_cv };
   },
 

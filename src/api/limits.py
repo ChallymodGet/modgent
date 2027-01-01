@@ -28,6 +28,7 @@ ADD_COMPANY = Limit("add_company", 30, 3600, "companies added")
 CV_UPLOAD = Limit("cv_upload", 20, 3600, "CV uploads")
 EXTENSION_TOKEN = Limit("extension_token", 20, 3600, "extension connections")
 EXPORT = Limit("export", 10, 3600, "exports")
+EXTENSION_FILL = Limit("extension_fill", 300, 3600, "fills")
 
 _KEEP = timedelta(days=1)
 

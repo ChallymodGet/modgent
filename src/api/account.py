@@ -20,6 +20,7 @@ from src.api.models import (
     LOCAL_USER,
     AiUsage,
     ApplicationAnswer,
+    Event,
     ExtensionToken,
     Job,
     LearnedAnswer,
@@ -81,7 +82,7 @@ def delete_data(body: DeleteIn, session: Session = Depends(get_session), user: s
     if job_ids:
         session.exec(delete(ApplicationAnswer).where(ApplicationAnswer.job_id.in_(job_ids)))
     # Tasks point at jobs, so they go first.
-    for model in (Task, Job, LearnedAnswer, WatchedCompany, ExtensionToken, RateEvent, Profile):
+    for model in (Task, Job, LearnedAnswer, WatchedCompany, ExtensionToken, RateEvent, Event, Profile):
         session.exec(delete(model).where(model.user_id == user))
     session.exec(update(AiUsage).where(AiUsage.user_id == user).values(user_id=DELETED_USER))
     session.commit()

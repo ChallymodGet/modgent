@@ -112,6 +112,14 @@ class Settings(BaseSettings):
     # The link at the bottom of the email. Vercel sets the production domain for us.
     site_url: str = Field(default="", validation_alias=AliasChoices("SITE_URL", "VERCEL_PROJECT_PRODUCTION_URL"))
 
+    # --- Admin panel (hosted mode) ---
+    # Sign-in user ids (Clerk's "user_..." ids), comma separated, who may open
+    # the Admin tab. Local mode's single user always can.
+    admin_user_ids: str = ""
+    # Lets the admin panel count sign-ups and list accounts. Set by the Clerk integration.
+    clerk_secret_key: str = ""
+    clerk_api_url: str = "https://api.clerk.com/v1"
+
     # --- Privacy notice ---
     # The address shown on /privacy.html for questions about personal data. Empty hides the line.
     privacy_contact: str = ""
@@ -121,6 +129,10 @@ class Settings(BaseSettings):
         """The job-feed API keys that are set, by setting name."""
         names = ("adzuna_app_id", "adzuna_app_key", "jooble_api_key", "reed_api_key")
         return {name: getattr(self, name) for name in names if getattr(self, name)}
+
+    @property
+    def admins(self) -> List[str]:
+        return [part.strip() for part in self.admin_user_ids.split(",") if part.strip()]
 
     @property
     def automation_enabled(self) -> bool:
